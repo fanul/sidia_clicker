@@ -15,6 +15,7 @@ const { clickSubmenu } = require('./submenuNavigation');
 const { extractDocId, isDocumentResolved } = require('./db');
 const { clickDisposisiTab } = require('./disposisiTab');
 const { processSingleDocument } = require('./documentProcessor');
+const { emitTelemetry } = require('./telemetryScraper');
 
 // Mapping code jenis dokumen ke nama submenu SIDIA
 const DOC_TYPE_MAPPING = {
@@ -452,8 +453,17 @@ async function processMenusWithBadges(page, config) {
     }
 
     console.log(chalk.green('  → Menus with badges to process:'));
+    let filteredTotalTarget = 0;
     menusToProcess.forEach((item, i) => {
-        console.log(chalk.cyan(`    ${i + 1}. ${item.text} (${item.badge} documents)`));
+        filteredTotalTarget += (item.badge || 0);
+        console.log(chalk.cyan(`    ${i + 1}. ${item.text} (${item.badge} filtered target)`));
+    });
+    emitTelemetry({
+        stage: 'navigating',
+        stageLabel: 'Target Filter Siap',
+        menu: menusToProcess.map(m => m.text).join(', '),
+        totalTarget: filteredTotalTarget,
+        detail: `Target terfilter: ${filteredTotalTarget} dokumen (${menusToProcess.length} menu)`
     });
 
     // Process each menu that wasn't skipped
@@ -718,9 +728,12 @@ async function processDocumentsFromTable(page, menu, config) {
         console.log(chalk.gray(`    → Current URL: ${currentState.url}`));
         console.log(chalk.gray(`    → Has Lihat buttons: ${currentState.hasLihatButtons}`));
 
-        // Check if we're on a document detail page or missing Lihat buttons
+        // Check if we're actually on a document detail URL (/inbox/<id> or ?obj=...) rather than the /inbox?f=... list page
         if (!currentState.hasLihatButtons) {
             const isDetail = await page.evaluate(() => {
+                const href = window.location.href || '';
+                const isDetailUrl = /[?&]obj=/.test(href) || /\/inbox\/[A-Za-z0-9_-]+/.test(href);
+                if (!isDetailUrl) return false;
                 const btns = Array.from(document.querySelectorAll('button, .v-btn, [type="button"]'));
                 return btns.some(b => (b.textContent || '').toUpperCase().includes('KEMBALI') && b.offsetParent !== null);
             });
@@ -743,11 +756,20 @@ async function processDocumentsFromTable(page, menu, config) {
             consecutiveDetailPageErrors = 0;
         }
 
-        // If we don't have Lihat buttons visible, we need to click Disposisi tab
+        // If we don't have Lihat buttons visible, ensure we are on the menu URL and click Disposisi tab
         if (!currentState.hasLihatButtons) {
             console.log(chalk.yellow('    → No Lihat buttons visible, clicking Disposisi tab...'));
 
-            const disposisiResult = await clickDisposisiTab(page);
+            let disposisiResult = await clickDisposisiTab(page);
+            if (!disposisiResult.success && menu && menu.href) {
+                console.log(chalk.yellow(`    → Memuat ulang halaman submenu (${menu.href}) lalu klik tab Disposisi...`));
+                const targetUrl = menu.href.startsWith('http')
+                    ? menu.href
+                    : `${config.baseUrl || 'https://sidia.bpjsketenagakerjaan.go.id'}${menu.href}`;
+                await page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: 30000 }).catch(() => {});
+                await sleep(2000);
+                disposisiResult = await clickDisposisiTab(page);
+            }
             if (!disposisiResult.success) {
                 console.log(chalk.red('  ✗ Could not click Disposisi tab for next document'));
                 break;
@@ -757,6 +779,13 @@ async function processDocumentsFromTable(page, menu, config) {
 
             // Wait for document table to load
             await sleep(3000);
+        }
+
+        // CRITICAL: Stop immediately if there are 0 unread/pending documents (font-weight-black) left in this filtered menu!
+        const unreadCheck = await checkRemainingDocuments(page);
+        if (!unreadCheck.hasRemainingDocuments || unreadCheck.remainingCount === 0) {
+            console.log(chalk.green(`    ✓ [0 BEBAN] Tidak ada dokumen belum diproses (font-weight-black = 0) pada ${menu.text}. Berhenti sesuai filter!`));
+            break;
         }
 
         // Check if there are still documents to process at docSkipIndex

@@ -8,15 +8,54 @@
   const { $, apiJson } = window.SidiaAPI;
   let decisionGrid = null;
 
+  const TAB_TITLES = {
+    accounts: '👥 Account — Multi-Account & Parallel Runner',
+    pipeline: '🧠 Workflow — Pipeline PDF, Vector DB & LLM AI',
+    threads: '📋 Project — Monitoring Tindak Lanjut & Rangkaian Memo',
+    explorer: '📊 Explorer — Telemetri & Vector DB Explorer'
+  };
+
   function initTabs() {
-    document.querySelectorAll('.v2-tab').forEach(btn => {
+    const modal = $('control-deck-modal');
+    const summaryTitle = $('deck-summary-title');
+    let activeTab = null;
+
+    const closeModal = () => {
+      if (modal) modal.style.display = 'none';
+      activeTab = null;
+      document.querySelectorAll('.header-nav-grid .v2-tab').forEach(b => b.classList.remove('active'));
+    };
+
+    document.querySelectorAll('.header-nav-grid .v2-tab').forEach(btn => {
       btn.addEventListener('click', () => {
         const target = btn.getAttribute('data-tab');
-        document.querySelectorAll('.v2-tab').forEach(b => b.classList.toggle('active', b === btn));
+        if (modal && modal.style.display === 'flex' && activeTab === target) {
+          closeModal();
+          return;
+        }
+        activeTab = target;
+        document.querySelectorAll('.header-nav-grid .v2-tab').forEach(b => b.classList.toggle('active', b === btn));
         document.querySelectorAll('.v2-panel').forEach(p => p.classList.toggle('active', p.id === `panel-${target}`));
+        if (summaryTitle && TAB_TITLES[target]) summaryTitle.textContent = TAB_TITLES[target];
+        if (modal) modal.style.display = 'flex';
         if (target === 'explorer') window.SidiaExplorerUI.refreshFeed();
         if (target === 'threads' && window.SidiaThreadsUI) window.SidiaThreadsUI.loadThreads();
+        if (target === 'accounts' && window.SidiaAccountsUI) window.SidiaAccountsUI.loadAccounts();
       });
+    });
+
+    if ($('btn-close-deck-modal')) $('btn-close-deck-modal').onclick = closeModal;
+    if (modal) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const docModal = $('doc-detail-modal');
+        if (docModal && docModal.style.display === 'flex') return;
+        closeModal();
+      }
     });
   }
 

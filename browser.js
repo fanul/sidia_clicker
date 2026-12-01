@@ -96,7 +96,10 @@ function cleanProfileLocks(dir) {
     const lockFiles = [
         path.join(dir, 'lockfile'),
         path.join(dir, 'Default', 'LOCK'),
-        path.join(dir, 'LOCK')
+        path.join(dir, 'LOCK'),
+        path.join(dir, 'SingletonLock'),
+        path.join(dir, 'SingletonCookie'),
+        path.join(dir, 'SingletonSocket')
     ];
     for (const file of lockFiles) {
         try {

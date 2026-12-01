@@ -36,22 +36,25 @@
       </label>
       <button id="btn-run" class="btn btn-primary"><span>▶</span> Jalankan Paralel</button>
       <button id="btn-stop" class="btn btn-danger" disabled><span>⏹</span> Hentikan Semua</button>
+      <div class="header-nav-grid" role="navigation" aria-label="Control Deck Navigation">
+        <button type="button" class="v2-tab" data-tab="accounts">👥 Account</button>
+        <button type="button" class="v2-tab" data-tab="pipeline">🧠 Workflow</button>
+        <button type="button" class="v2-tab" data-tab="threads">📋 Project</button>
+        <button type="button" class="v2-tab" data-tab="explorer">📊 Explorer</button>
+      </div>
     </div>
   </header>
 
-  <!-- v2 Control Deck (Multi-Account, Pipeline & LLM, Telemetry & Vector Explorer) -->
-  <details class="settings-accordion" id="settings-accordion" open>
-    <summary>
-      <span>🎛️ Control Deck — Multi-Account, Pipeline PDF/Vector & LLM AI</span>
-      <span style="font-size:12px; opacity:0.7">Klik untuk buka/tutup ▾</span>
-    </summary>
-    <div class="settings-body">
-      <div class="v2-tabs" role="tablist">
-        <button type="button" class="v2-tab active" data-tab="accounts">👥 Multi-Account &amp; Paralel</button>
-        <button type="button" class="v2-tab" data-tab="pipeline">🧠 Pipeline PDF, Vector &amp; LLM</button>
-        <button type="button" class="v2-tab" data-tab="threads">📋 Tindak Lanjut &amp; Proyek</button>
-        <button type="button" class="v2-tab" data-tab="explorer">📊 Telemetri &amp; Vector Explorer</button>
+  <!-- Centered Popup Modal for Account / Workflow / Project / Explorer -->
+  <div id="control-deck-modal" class="v2-modal-backdrop" style="display:none; z-index:9992;" role="dialog" aria-modal="true">
+    <div class="v2-modal-dialog v2-deck-dialog">
+      <div class="v2-modal-header">
+        <strong id="deck-summary-title">👥 Account — Multi-Account &amp; Parallel Runner</strong>
+        <div class="acc-btns">
+          <button type="button" id="btn-close-deck-modal" class="btn-sm btn-danger-sm">✕ Tutup</button>
+        </div>
       </div>
+      <div class="v2-modal-body settings-body">
 
       <!-- TAB 1: MULTI-ACCOUNT MANAGER -->
       <div class="v2-panel active" id="panel-accounts">
@@ -341,21 +344,72 @@
           </table>
         </div>
       </div>
+      </div>
     </div>
-  </details>
+  </div>
 
-  <!-- Centered Popup Modal for Document Telemetry Detail -->
-  <div id="doc-detail-modal" class="v2-modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
-    <div class="v2-modal-dialog">
+  <!-- Larger Centered Popup Modal for Document Telemetry Detail + 3D Vector Connection View -->
+  <div id="doc-detail-modal" class="v2-modal-backdrop" style="display:none; z-index:9998;" role="dialog" aria-modal="true">
+    <div class="v2-modal-dialog v2-detail-dialog">
       <div class="v2-modal-header">
-        <strong id="doc-detail-title">Detail Telemetri Naskah</strong>
+        <strong id="doc-detail-title">Detail Telemetri &amp; 3D Vector Connection</strong>
         <div class="acc-btns">
+          <button type="button" id="btn-detail-open-pdf" class="btn-sm btn-sm-primary" style="display:none;">📄 Preview PDF</button>
+          <button type="button" id="btn-reset-3d-cam" class="btn-sm btn-sm-ghost">🔄 Reset 3D</button>
           <button type="button" id="btn-copy-doc-detail" class="btn-sm btn-sm-ghost">📋 Salin JSON</button>
           <button type="button" id="btn-close-doc-detail" class="btn-sm btn-danger-sm">✕ Tutup</button>
         </div>
       </div>
-      <div class="v2-modal-body">
-        <pre id="doc-detail-json" class="v2-json-pre"></pre>
+      <div class="v2-modal-body v2-detail-split">
+        <div class="v2-3d-pane">
+          <div class="v2-3d-bar">
+            <span>🌌 <strong>3D Vector Connection</strong> <small id="v3d-meta">(Drag untuk putar • Scroll untuk zoom)</small></span>
+            <div class="v2-3d-legend">
+              <span><i style="background:#f59e0b;"></i>Dokumen</span>
+              <span><i style="background:#a855f7;"></i>Pejabat</span>
+              <span><i style="background:#38bdf8;"></i>Konteks</span>
+              <span><i style="background:#10b981;"></i>Korespondensi</span>
+            </div>
+          </div>
+          <div class="v2-3d-canvas-wrap">
+            <canvas id="vector-3d-canvas"></canvas>
+            <div id="vector-3d-tooltip" class="v2-3d-tooltip" style="display:none;"></div>
+          </div>
+        </div>
+        <div class="v2-json-pane">
+          <pre id="doc-detail-json" class="v2-json-pre"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Node Detail Popup (triggered by clicking any node in the 3D Vector Graph) -->
+  <div id="v3d-node-modal" class="v2-modal-backdrop" style="display:none; z-index:9999;" role="dialog" aria-modal="true">
+    <div class="v2-modal-dialog" style="width:min(620px, 92vw); max-height:80vh;">
+      <div class="v2-modal-header">
+        <strong id="v3d-node-title">Detail Node</strong>
+        <div class="acc-btns">
+          <button type="button" id="btn-v3d-node-pdf" class="btn-sm btn-sm-primary" style="display:none;">📄 Preview PDF</button>
+          <button type="button" id="btn-v3d-node-focus" class="btn-sm btn-sm-primary" style="display:none;">🔍 Buka Dokumen</button>
+          <button type="button" id="btn-close-v3d-node" class="btn-sm btn-danger-sm">✕ Tutup</button>
+        </div>
+      </div>
+      <div class="v2-modal-body" id="v3d-node-body"></div>
+    </div>
+  </div>
+
+  <!-- Centered Popup Modal for Inline Clean PDF Preview -->
+  <div id="pdf-preview-modal" class="v2-modal-backdrop" style="display:none; z-index:9999;" role="dialog" aria-modal="true">
+    <div class="v2-modal-dialog v2-pdf-dialog">
+      <div class="v2-modal-header">
+        <strong id="pdf-preview-title">📄 Preview Clean PDF</strong>
+        <div class="acc-btns">
+          <a id="pdf-preview-newtab" href="#" target="_blank" rel="noopener" class="btn-sm btn-sm-primary" style="text-decoration:none;">↗ Buka Tab Baru</a>
+          <button type="button" id="btn-close-pdf-preview" class="btn-sm btn-danger-sm">✕ Tutup</button>
+        </div>
+      </div>
+      <div class="v2-modal-body" style="padding:0; display:flex; flex:1;">
+        <iframe id="pdf-preview-iframe" class="v2-pdf-iframe" title="Preview PDF Naskah"></iframe>
       </div>
     </div>
   </div>
@@ -447,6 +501,7 @@
 <script src="/js/modules/accountsUI.js"></script>
 <script src="/js/modules/pipelineUI.js"></script>
 <script src="/js/modules/threadsUI.js"></script>
+<script src="/js/modules/vectorGraph3D.js"></script>
 <script src="/js/modules/explorerUI.js"></script>
 <script src="/js/modules/chatbotUI.js"></script>
 <script src="/js/dashboard.js"></script>

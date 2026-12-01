@@ -9,6 +9,8 @@ window.SidiaExplorerUI = (function () {
 
   const { $, escHtml, apiJson } = window.SidiaAPI;
   let decisionGridRef = null;
+  let vectorGraph3D = null;
+  let currentDetailDocId = null;
   let selectedDocIds = new Set();
   let currentDocs = [];
 
@@ -60,9 +62,13 @@ window.SidiaExplorerUI = (function () {
       tbody.innerHTML = docs.map(d => {
         const disp = d.disposisi || {};
         const checked = selectedDocIds.has(d.id) ? 'checked' : '';
+        const nomorLabel = escHtml(d.nomor_naskah || d.id);
+        const nomorHtml = d.has_pdf
+          ? `<button type="button" class="exp-pdf-link" data-pdf-doc-id="${escHtml(d.id)}" data-pdf-title="${nomorLabel}" title="Klik untuk preview Clean PDF">📄 ${nomorLabel}</button>`
+          : `<div class="t-bold">${nomorLabel}</div>`;
         return `<tr>
           <td style="text-align:center;"><input type="checkbox" class="exp-row-chk" data-doc-id="${escHtml(d.id)}" ${checked}></td>
-          <td><div class="t-bold">${escHtml(d.nomor_naskah || d.id)}</div><div class="t-sub">${escHtml((d.perihal || d.menu || '-').slice(0, 60))}</div></td>
+          <td>${nomorHtml}<div class="t-sub">${escHtml((d.perihal || d.menu || '-').slice(0, 60))}</div></td>
           <td><div class="t-bold">${escHtml(disp.dari || d.pengirim || '-')} → ${escHtml(disp.kepada || '-')}</div><div class="t-sub">${escHtml((disp.pesan || '').slice(0, 50))}</div></td>
           <td>Detail: <b>${d.detail_disposisi_count}</b> • FB: <b>${d.feedback_others_count}</b> • Lain: <b>${d.disposisi_others_count}</b></td>
           <td>${d.has_pdf ? `<span class="acc-pill ok">PDF ${d.pdf_pages}p (${escHtml(d.pdf_extractor)})</span>` : '<span class="acc-pill">No PDF</span>'} <span class="t-sub">${d.chunk_count}c / ${d.vector_count}v</span></td>
@@ -103,8 +109,104 @@ window.SidiaExplorerUI = (function () {
     }
   }
 
+  function openPdfPreview(docId, title = '') {
+    const modal = $('pdf-preview-modal');
+    const iframe = $('pdf-preview-iframe');
+    const url = `/api/documents/${encodeURIComponent(docId)}/pdf`;
+    if ($('pdf-preview-title')) $('pdf-preview-title').textContent = `📄 Preview Clean PDF: ${title || docId}`;
+    if ($('pdf-preview-newtab')) $('pdf-preview-newtab').href = url;
+    if (iframe) iframe.src = url;
+    if (modal) modal.style.display = 'flex';
+  }
+
+  function closePdfPreview() {
+    if ($('pdf-preview-modal')) $('pdf-preview-modal').style.display = 'none';
+    if ($('pdf-preview-iframe')) $('pdf-preview-iframe').src = 'about:blank';
+  }
+
+  function closeNodePopup() {
+    if ($('v3d-node-modal')) $('v3d-node-modal').style.display = 'none';
+  }
+
+  function openNodePopup(node) {
+    if (!node || !$('v3d-node-modal')) return;
+    const d = node.details || {};
+    $('v3d-node-title').textContent = `${d.jenis || node.type}: ${node.label}`;
+
+    const pdfBtn = $('btn-v3d-node-pdf');
+    if (pdfBtn) {
+      pdfBtn.style.display = (node.doc_id && node.has_pdf) ? 'inline-flex' : 'none';
+      pdfBtn.onclick = () => openPdfPreview(node.doc_id, node.label);
+    }
+    const focusBtn = $('btn-v3d-node-focus');
+    if (focusBtn) {
+      focusBtn.style.display = (node.type === 'related_doc' && node.doc_id) ? 'inline-flex' : 'none';
+      focusBtn.onclick = () => { closeNodePopup(); openDocumentDetail(node.doc_id); };
+    }
+
+    const rows = Object.entries(d).map(([k, v]) => {
+      const val = Array.isArray(v) ? (v.length ? v.join(', ') : '-') : String(v ?? '-');
+      const label = k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+      return `<div class="v3d-kv-row"><span class="v3d-kv-k">${escHtml(label)}</span><div class="v3d-kv-v">${escHtml(val)}</div></div>`;
+    }).join('');
+    $('v3d-node-body').innerHTML = rows || `<div class="v2-empty">${escHtml(node.subtitle || '-')}</div>`;
+    $('v3d-node-modal').style.display = 'flex';
+  }
+
+  async function openDocumentDetail(docId) {
+    currentDetailDocId = docId;
+    const [res, graphRes] = await Promise.all([
+      apiJson(`/api/documents/${encodeURIComponent(docId)}`),
+      apiJson(`/api/documents/${encodeURIComponent(docId)}/vector-graph`)
+    ]);
+    if (!res.ok || !res.document) return;
+
+    $('doc-detail-modal').style.display = 'flex';
+    $('doc-detail-title').textContent = `Detail Telemetri & 3D Vector: ${res.document.nomor_naskah || res.document.id}`;
+    const pdfBtn = $('btn-detail-open-pdf');
+    if (pdfBtn) {
+      pdfBtn.style.display = res.document.pdf_path ? 'inline-flex' : 'none';
+      pdfBtn.onclick = () => openPdfPreview(docId, res.document.nomor_naskah || res.document.id);
+    }
+    $('doc-detail-json').textContent = JSON.stringify({
+      id: res.document.id,
+      nomor_naskah: res.document.nomor_naskah,
+      perihal: res.document.perihal,
+      disposisi: res.document.disposisi,
+      detail_disposisi: res.document.detail_disposisi,
+      feedback_staff_lain: res.document.feedback_staff_lain,
+      disposisi_staff_lain: res.document.disposisi_staff_lain,
+      pdf_path: res.document.pdf_path,
+      pdf_pages: res.document.pdf_pages,
+      pdf_extractor: res.document.pdf_extractor,
+      pdf_char_count: (res.document.pdf_text || '').length,
+      pdf_content_preview: res.document.pdf_text ? String(res.document.pdf_text).slice(0, 2500) : null,
+      llm_model: res.document.llm_model,
+      llm_reply: res.document.llm_reply,
+      chunks_count: (res.document.chunks || []).length,
+      chunks: (res.document.chunks || []).slice(0, 10).map(c => ({
+        chunk_index: c.chunk_index,
+        source_type: c.source_type,
+        embedding_model: c.embedding_model,
+        embedding_dim: c.embedding_dim,
+        content: String(c.content || '').slice(0, 400)
+      }))
+    }, null, 2);
+
+    if (window.VectorGraph3D) {
+      if (!vectorGraph3D) vectorGraph3D = new window.VectorGraph3D('vector-3d-canvas', 'vector-3d-tooltip', openNodePopup);
+      const g = (graphRes && graphRes.ok) ? graphRes.graph : { nodes: [], edges: [] };
+      if ($('v3d-meta')) {
+        $('v3d-meta').textContent = `(${g.nodes.length} node • ${g.edges.length} koneksi • ${g.model || 'vector'} ${g.dim ? g.dim + 'd' : ''} • Klik node untuk detail)`;
+      }
+      vectorGraph3D.setData(g);
+    }
+  }
+
   function closeDetailModal() {
+    closeNodePopup();
     if ($('doc-detail-modal')) $('doc-detail-modal').style.display = 'none';
+    if (vectorGraph3D) vectorGraph3D.stop();
   }
 
   function init(gridInstance) {
@@ -150,6 +252,11 @@ window.SidiaExplorerUI = (function () {
       });
 
       tbody.addEventListener('click', async (e) => {
+        const pdfLink = e.target.closest('.exp-pdf-link');
+        if (pdfLink) {
+          openPdfPreview(pdfLink.getAttribute('data-pdf-doc-id'), pdfLink.getAttribute('data-pdf-title'));
+          return;
+        }
         const delBtn = e.target.closest('.btn-delete-doc');
         if (delBtn) {
           confirmAndDelete([delBtn.getAttribute('data-doc-id')]);
@@ -157,38 +264,23 @@ window.SidiaExplorerUI = (function () {
         }
         const btn = e.target.closest('.btn-inspect-doc');
         if (!btn) return;
-        const res = await apiJson(`/api/documents/${encodeURIComponent(btn.getAttribute('data-doc-id'))}`);
-        if (res.ok && res.document) {
-          $('doc-detail-modal').style.display = 'flex';
-          $('doc-detail-title').textContent = `Detail Telemetri: ${res.document.nomor_naskah || res.document.id}`;
-          $('doc-detail-json').textContent = JSON.stringify({
-            id: res.document.id,
-            nomor_naskah: res.document.nomor_naskah,
-            perihal: res.document.perihal,
-            disposisi: res.document.disposisi,
-            detail_disposisi: res.document.detail_disposisi,
-            feedback_staff_lain: res.document.feedback_staff_lain,
-            disposisi_staff_lain: res.document.disposisi_staff_lain,
-            pdf_path: res.document.pdf_path,
-            pdf_pages: res.document.pdf_pages,
-            pdf_extractor: res.document.pdf_extractor,
-            pdf_char_count: (res.document.pdf_text || '').length,
-            pdf_content_preview: res.document.pdf_text ? String(res.document.pdf_text).slice(0, 2500) : null,
-            llm_model: res.document.llm_model,
-            llm_reply: res.document.llm_reply,
-            chunks_count: (res.document.chunks || []).length,
-            chunks: (res.document.chunks || []).slice(0, 10).map(c => ({
-              chunk_index: c.chunk_index,
-              source_type: c.source_type,
-              embedding_model: c.embedding_model,
-              embedding_dim: c.embedding_dim,
-              content: String(c.content || '').slice(0, 400)
-            }))
-          }, null, 2);
-        }
+        await openDocumentDetail(btn.getAttribute('data-doc-id'));
       });
     }
 
+    if ($('btn-close-v3d-node')) $('btn-close-v3d-node').onclick = closeNodePopup;
+    if ($('v3d-node-modal')) {
+      $('v3d-node-modal').addEventListener('click', (e) => {
+        if (e.target === $('v3d-node-modal')) closeNodePopup();
+      });
+    }
+    if ($('btn-reset-3d-cam')) $('btn-reset-3d-cam').onclick = () => { if (vectorGraph3D) vectorGraph3D.resetCamera(); };
+    if ($('btn-close-pdf-preview')) $('btn-close-pdf-preview').onclick = closePdfPreview;
+    if ($('pdf-preview-modal')) {
+      $('pdf-preview-modal').addEventListener('click', (e) => {
+        if (e.target === $('pdf-preview-modal')) closePdfPreview();
+      });
+    }
     if ($('btn-close-doc-detail')) $('btn-close-doc-detail').onclick = closeDetailModal;
     if ($('btn-copy-doc-detail')) {
       $('btn-copy-doc-detail').onclick = async () => {

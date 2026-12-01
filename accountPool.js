@@ -90,6 +90,10 @@ class AccountPool {
         if (payload.detail) this.liveTelemetry.detail = (label ? `[${label}] ` : '') + payload.detail;
         if (label) this.liveTelemetry.currentAccount = label;
         if (payload.menu) this.liveTelemetry.currentMenu = payload.menu;
+        if (typeof payload.totalTarget === 'number') {
+            if (entry) entry.telemetry.totalTarget = payload.totalTarget;
+            this.liveTelemetry.totalTarget = payload.totalTarget;
+        }
         if (payload.docInfo) this.liveTelemetry.lastDocInfo = payload.docInfo;
         if (payload.pdfInfo) this.liveTelemetry.lastPdfInfo = payload.pdfInfo;
         if (payload.llmInfo) this.liveTelemetry.lastLlmInfo = payload.llmInfo;
@@ -126,13 +130,11 @@ class AccountPool {
             this.liveTelemetry.completedDocs += 1;
         }
 
-        const badgeMatch = l.match(/\((\d+)\s+documents?\)/i);
-        if (badgeMatch) {
-            const n = parseInt(badgeMatch[1], 10);
-            if (n > (t.totalTarget || 0)) {
-                t.totalTarget = n;
-                this.liveTelemetry.totalTarget = Math.max(this.liveTelemetry.totalTarget, n);
-            }
+        const filteredTargetMatch = l.match(/\((\d+)\s+filtered target\)/i);
+        if (filteredTargetMatch) {
+            const n = parseInt(filteredTargetMatch[1], 10);
+            t.totalTarget = (t.totalTarget || 0) + n;
+            this.liveTelemetry.totalTarget = Math.max(this.liveTelemetry.totalTarget, t.totalTarget);
         }
 
         this.liveTelemetry.stage = t.stage || this.liveTelemetry.stage;
