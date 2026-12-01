@@ -3,11 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SIDIA AI Automation Suite</title>
+<title>SIDIA AI Automation Suite v2.0</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/v2-ui.css">
+<link rel="stylesheet" href="/css/v2-pm-chat.css">
 <link rel="stylesheet" href="/css/decision-grid.css">
 </head>
 <body>
@@ -17,8 +19,8 @@
     <div class="brand">
       <div class="brand-icon">⚡</div>
       <div class="brand-text">
-        <h1>SIDIA AI Automation Suite</h1>
-        <p>BPJS Ketenagakerjaan Document Processing</p>
+        <h1>SIDIA AI Automation Suite <span class="v2-pill">v2.0</span></h1>
+        <p>Multi-Account Parallel • Full PDF Vector DB • LLM Contextual Feedback</p>
       </div>
     </div>
     <div class="header-actions">
@@ -26,97 +28,339 @@
         <span class="status-dot"></span>
         <span id="state-text">Sistem Idle</span>
       </div>
-      <button id="btn-mimic" class="btn btn-mimic" title="Buka jendela Google Chrome resmi di Port 9222 untuk login manual jika reCAPTCHA/token membandel"><span>🌐</span> Mimic Auth</button>
+      <button id="btn-theme" class="btn-theme" type="button" title="Ganti Tema Terang / Gelap">🌗</button>
+      <button id="btn-mimic" class="btn btn-mimic" title="Buka Google Chrome Port 9222 untuk login manual"><span>🌐</span> Mimic Auth</button>
       <label class="headless-toggle" title="Jalankan di background tanpa memunculkan jendela browser">
         <input type="checkbox" id="headless" checked>
-        <span>Headless Mode</span>
+        <span>Headless</span>
       </label>
-      <button id="btn-run" class="btn btn-primary"><span>▶</span> Jalankan Otomasi</button>
-      <button id="btn-stop" class="btn btn-danger" disabled><span>⏹</span> Hentikan</button>
+      <button id="btn-run" class="btn btn-primary"><span>▶</span> Jalankan Paralel</button>
+      <button id="btn-stop" class="btn btn-danger" disabled><span>⏹</span> Hentikan Semua</button>
     </div>
   </header>
 
-  <!-- Configuration Accordion -->
-  <details class="settings-accordion" id="settings-accordion">
+  <!-- v2 Control Deck (Multi-Account, Pipeline & LLM, Telemetry & Vector Explorer) -->
+  <details class="settings-accordion" id="settings-accordion" open>
     <summary>
-      <span>⚙️ Konfigurasi & Kredensial Sistem</span>
+      <span>🎛️ Control Deck — Multi-Account, Pipeline PDF/Vector & LLM AI</span>
       <span style="font-size:12px; opacity:0.7">Klik untuk buka/tutup ▾</span>
     </summary>
     <div class="settings-body">
-      <form id="form-settings" autocomplete="off">
-        <div class="form-grid">
-          <div class="form-group"><label>Username SIDIA</label><input type="text" id="cfg-user" placeholder="NPP / Username" autocomplete="off"></div>
-          <div class="form-group"><label>Password SIDIA</label><input type="password" id="cfg-pass" placeholder="••••••••" autocomplete="new-password"></div>
-          <div class="form-group"><label>Pesan Feedback Default</label><input type="text" id="cfg-feedback" placeholder="dipedomani dan dilaksanakan"></div>
-          <div class="form-group doc-types-group">
-            <label>Filter Kode Jenis Dokumen</label>
-            <div class="searchable-multiselect" id="doc-types-multiselect">
-              <div class="sm-trigger" id="sm-trigger" tabindex="0">
-                <div class="sm-selected-tags" id="sm-selected-tags"></div>
-                <div class="sm-trigger-right">
-                  <span class="sm-count-badge" id="sm-count-badge">0 dipilih</span>
-                  <span class="sm-arrow">▾</span>
-                </div>
-              </div>
-              <div class="sm-dropdown" id="sm-dropdown">
-                <div class="sm-toolbar">
-                  <input type="text" id="sm-search" placeholder="Cari nama atau kode dokumen..." autocomplete="off">
-                  <div class="sm-actions">
-                    <button type="button" id="sm-btn-add-all" class="btn-sm btn-sm-primary">+ Add All</button>
-                    <button type="button" id="sm-btn-clear-all" class="btn-sm btn-sm-ghost">Clear</button>
+      <div class="v2-tabs" role="tablist">
+        <button type="button" class="v2-tab active" data-tab="accounts">👥 Multi-Account &amp; Paralel</button>
+        <button type="button" class="v2-tab" data-tab="pipeline">🧠 Pipeline PDF, Vector &amp; LLM</button>
+        <button type="button" class="v2-tab" data-tab="threads">📋 Tindak Lanjut &amp; Proyek</button>
+        <button type="button" class="v2-tab" data-tab="explorer">📊 Telemetri &amp; Vector Explorer</button>
+      </div>
+
+      <!-- TAB 1: MULTI-ACCOUNT MANAGER -->
+      <div class="v2-panel active" id="panel-accounts">
+        <div class="v2-toolbar">
+          <div class="v2-parallel-box">
+            <label for="cfg-max-concurrent"><strong>Max Parallel Running Accounts:</strong></label>
+            <input type="number" id="cfg-max-concurrent" min="1" max="10" value="2" class="v2-num-input">
+            <button type="button" id="btn-save-parallel" class="btn-sm btn-sm-primary">Simpan Limit</button>
+            <span id="parallel-save-msg" class="v2-inline-msg"></span>
+          </div>
+          <button type="button" id="btn-open-add-account" class="btn btn-primary">+ Tambah Akun Baru</button>
+        </div>
+
+        <div id="accounts-list" class="accounts-grid">
+          <div class="v2-empty">Memuat daftar akun...</div>
+        </div>
+
+        <!-- Add / Edit Account Form -->
+        <div id="account-form-wrap" class="v2-card-sub" style="display:none;">
+          <div class="v2-sub-header">
+            <strong id="acc-form-title">Tambah Akun SIDIA</strong>
+            <button type="button" id="btn-cancel-account" class="btn-sm btn-sm-ghost">✕ Tutup</button>
+          </div>
+          <form id="form-account" autocomplete="off">
+            <input type="hidden" id="acc-id">
+            <div class="form-grid">
+              <div class="form-group"><label>Label Akun</label><input type="text" id="acc-label" placeholder="Contoh: Staff 52A - Afwanul" required></div>
+              <div class="form-group"><label>Username SIDIA</label><input type="text" id="acc-username" placeholder="MO155640" required></div>
+              <div class="form-group"><label>Password SIDIA</label><input type="password" id="acc-password" placeholder="Kosongkan jika tidak diubah" autocomplete="new-password"></div>
+              <div class="form-group"><label>Override Password Full PDF (Opsional)</label><input type="password" id="acc-pdf-password" placeholder="Default: sama dengan password SIDIA" autocomplete="new-password"></div>
+              <div class="form-group"><label>Pesan Feedback Default</label><input type="text" id="acc-feedback" placeholder="dipedomani dan dilaksanakan"></div>
+              <div class="form-group"><label>Submenu Dilewati (Opsional)</label><input type="text" id="acc-skip" placeholder="Contoh: Surat Rahasia"></div>
+              <div class="form-group doc-types-group">
+                <label>Filter Kode Jenis Dokumen</label>
+                <div class="searchable-multiselect" id="doc-types-multiselect">
+                  <div class="sm-trigger" id="sm-trigger" tabindex="0">
+                    <div class="sm-selected-tags" id="sm-selected-tags"></div>
+                    <div class="sm-trigger-right">
+                      <span class="sm-count-badge" id="sm-count-badge">0 dipilih</span>
+                      <span class="sm-arrow">▾</span>
+                    </div>
+                  </div>
+                  <div class="sm-dropdown" id="sm-dropdown">
+                    <div class="sm-toolbar">
+                      <input type="text" id="sm-search" placeholder="Cari nama atau kode dokumen..." autocomplete="off">
+                      <div class="sm-actions">
+                        <button type="button" id="sm-btn-add-all" class="btn-sm btn-sm-primary">+ Add All</button>
+                        <button type="button" id="sm-btn-clear-all" class="btn-sm btn-sm-ghost">Clear</button>
+                      </div>
+                    </div>
+                    <div class="sm-options-list" id="sm-options-list"></div>
                   </div>
                 </div>
-                <div class="sm-options-list" id="sm-options-list"></div>
+                <input type="hidden" id="cfg-types">
               </div>
             </div>
-            <input type="hidden" id="cfg-types">
-            <span class="hint">Pilih jenis dokumen yang akan diproses bot</span>
-          </div>
-          <div class="form-group"><label>Submenu Yang Dilewati (Opsional)</label><input type="text" id="cfg-skip" placeholder="Contoh: Surat Rahasia"></div>
+            <div class="form-footer">
+              <label class="v2-check-inline"><input type="checkbox" id="acc-enabled" checked> Aktifkan akun ini saat Jalankan Paralel</label>
+              <button type="submit" class="btn btn-primary">Simpan Akun</button>
+              <span id="acc-save-msg" class="v2-inline-msg"></span>
+            </div>
+          </form>
         </div>
-        <div class="form-footer">
-          <button type="submit" class="btn btn-primary">Simpan Pengaturan</button>
-          <span id="cfg-save-msg" style="font-size:13px; font-weight:600;"></span>
-        </div>
-      </form>
 
-      <!-- Session Injection Card (Bypass Login & reCAPTCHA v3) -->
-      <div class="session-injection-box">
-        <div class="sib-header">
-          <div class="sib-title">
-            <span>💉</span>
-            <strong>Suntik Sesi SIDIA (Bypass reCAPTCHA & Token Tidak Valid)</strong>
+        <!-- Per-Account Session Injection Box -->
+        <div id="account-session-wrap" class="session-injection-box" style="display:none;">
+          <div class="sib-header">
+            <div class="sib-title">
+              <span>💉</span>
+              <strong>Suntik Sesi Akun: <span id="session-target-name">-</span></strong>
+            </div>
+            <button type="button" id="btn-close-session-box" class="btn-sm btn-sm-ghost">✕ Tutup</button>
           </div>
-          <span id="session-status-badge" class="session-status-badge">Memeriksa status...</span>
-        </div>
-        <div class="sib-steps">
-          <div class="sib-step">
-            <span>1</span>
-            <div>Buka SIDIA di browser biasa yang sudah login. Buka Console (<code>F12</code>), lalu jalankan:
-              <div class="copy-code-row">
-                <code id="snippet-extract">(() => { const p = { ...localStorage, ...sessionStorage, cookies: document.cookie.split('; ').filter(c=>!/^(_ga|_gid|_gat|_gcl|_fbp|_utm|amp|nid|consent)/i.test(c)).join('; ') }; copy(JSON.stringify(p)); return '✅ BERHASIL DISALIN (' + Object.keys(p).length + ' data)! Tempel (Ctrl+V) di kotak dashboard.'; })()</code>
-                <button type="button" id="btn-copy-snippet" class="btn-copy-small">📋 Salin Perintah</button>
+          <input type="hidden" id="session-target-id">
+          <div class="sib-steps">
+            <div class="sib-step">
+              <span>1</span>
+              <div>Buka SIDIA di browser yang sudah login akun tersebut. Buka Console (<code>F12</code>), jalankan:
+                <div class="copy-code-row">
+                  <code id="snippet-extract">(() => { const p = { ...localStorage, ...sessionStorage, cookies: document.cookie.split('; ').filter(c=>!/^(_ga|_gid|_gat|_gcl|_fbp|_utm|amp|nid|consent)/i.test(c)).join('; ') }; copy(JSON.stringify(p)); return '✅ BERHASIL DISALIN (' + Object.keys(p).length + ' data)! Tempel di dashboard.'; })()</code>
+                  <button type="button" id="btn-copy-snippet" class="btn-copy-small">📋 Salin</button>
+                </div>
               </div>
             </div>
           </div>
-          <div class="sib-step">
-            <span>2</span>
-            <div>Tempelkan hasil salinan ke kotak ini, lalu klik <strong>Suntikkan Sesi</strong>:</div>
+          <div class="sib-input-row">
+            <textarea id="session-payload" rows="2" placeholder='Tempel JSON sesi / cookies di sini...'></textarea>
+            <div class="sib-actions">
+              <button type="button" id="btn-inject-session" class="btn btn-inject">💉 Simpan Sesi</button>
+              <button type="button" id="btn-clear-session" class="btn btn-clear-session">🗑 Hapus Sesi</button>
+            </div>
           </div>
+          <div id="session-feedback" class="session-feedback"></div>
         </div>
-        <div class="sib-input-row">
-          <textarea id="session-payload" rows="2" placeholder='Tempel JSON sesi di sini...'></textarea>
-          <div class="sib-actions">
-            <button type="button" id="btn-inject-session" class="btn btn-inject">💉 Suntikkan Sesi</button>
-            <button type="button" id="btn-clear-session" class="btn btn-clear-session">🗑 Hapus Sesi</button>
+      </div>
+
+      <!-- TAB 2: PIPELINE TOGGLES, FULL PDF & LLM SETTINGS -->
+      <div class="v2-panel" id="panel-pipeline">
+        <form id="form-v2-settings" autocomplete="off">
+          <div class="v2-toggle-grid">
+            <label class="v2-toggle-card">
+              <input type="checkbox" id="tog-telemetry">
+              <div>
+                <strong>📊 Crawling Telemetri Naskah</strong>
+                <span>Simpan disposisi (dari, kepada, pesan, date), detail disposisi, feedback &amp; disposisi staff lain ke SQLite</span>
+              </div>
+            </label>
+            <label class="v2-toggle-card">
+              <input type="checkbox" id="tog-pdf">
+              <div>
+                <strong>📄 Download Full PDF + Vector DB</strong>
+                <span>Klik Full PDF → isi sandi → Verifikasi → ekstrak via Python (Docling/PyMuPDF) → embed ke sqlite-vec</span>
+              </div>
+            </label>
+            <label class="v2-toggle-card">
+              <input type="checkbox" id="tog-llm">
+              <div>
+                <strong>🤖 Auto-Reply Feedback dengan LLM</strong>
+                <span>Baca konteks PDF + disposisi + vector DB untuk menghasilkan balasan feedback otomatis (fallback ke default jika gagal)</span>
+              </div>
+            </label>
           </div>
+
+          <!-- Card A: Generic LLM Configuration -->
+          <div class="v2-card-sub" style="margin-top:16px;">
+            <div class="v2-sub-header">
+              <strong>🤖 Konfigurasi Generic LLM (Auto-Feedback, Chatbot RAG &amp; Analisis Proyek)</strong>
+              <button type="button" id="btn-test-llm" class="btn-sm btn-sm-primary">🔌 Test Generic LLM</button>
+            </div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label>Provider Generic LLM</label>
+                <select id="llm-provider">
+                  <option value="openai_compatible">OpenAI-Compatible (OpenAI / Ollama / OpenRouter / LiteLLM)</option>
+                  <option value="gemini">Google Gemini API</option>
+                </select>
+              </div>
+              <div class="form-group" id="llm-base-url-group">
+                <label>Base URL Generic LLM (OpenAI-Compatible)</label>
+                <input type="text" id="llm-base-url" placeholder="http://localhost:11434/v1 atau https://api.openai.com/v1">
+              </div>
+              <div class="form-group">
+                <label>API Key Generic LLM</label>
+                <input type="password" id="llm-api-key" placeholder="sk-... / AIza... (otomatis muat daftar model)" autocomplete="new-password">
+              </div>
+              <div class="form-group">
+                <label>Chat Model <button type="button" id="btn-fetch-llm-models" class="btn-sm btn-sm-ghost" style="margin-left:6px;padding:1px 6px;font-size:11px;">🔄 Muat Model</button></label>
+                <select id="llm-model-select" style="display:none; margin-bottom:6px;"></select>
+                <input type="text" id="llm-model" placeholder="llama3.2 / gpt-4o-mini / gemini-2.5-flash">
+              </div>
+              <div class="form-group" style="grid-column: 1 / -1;">
+                <label>System Prompt LLM (Gaya Bahasa Feedback Disposisi)</label>
+                <textarea id="llm-system-prompt" rows="2"></textarea>
+              </div>
+            </div>
+            <div id="llm-test-msg" class="v2-inline-msg" style="margin-top:6px;"></div>
+          </div>
+
+          <!-- Card B: Dedicated Embedding Model Configuration -->
+          <div class="v2-card-sub" style="margin-top:14px;">
+            <div class="v2-sub-header">
+              <strong>🧬 Konfigurasi Embedding Model (Vector DB sqlite-vec &amp; Korelasi Memo)</strong>
+              <button type="button" id="btn-test-embedding" class="btn-sm btn-sm-primary">🔌 Test Embedding</button>
+            </div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label>Provider Embedding</label>
+                <select id="embed-provider">
+                  <option value="openai_compatible">OpenAI-Compatible (Ollama / OpenAI / OpenRouter / LiteLLM)</option>
+                  <option value="gemini">Google Gemini Embedding API</option>
+                </select>
+              </div>
+              <div class="form-group" id="embed-base-url-group">
+                <label>Base URL Embedding (OpenAI-Compatible)</label>
+                <input type="text" id="embed-base-url" placeholder="http://localhost:11434/v1">
+              </div>
+              <div class="form-group">
+                <label>API Key Embedding</label>
+                <input type="password" id="embed-api-key" placeholder="AIza... / sk-... (otomatis muat daftar model)" autocomplete="new-password">
+              </div>
+              <div class="form-group">
+                <label>Embedding Model <button type="button" id="btn-fetch-embed-models" class="btn-sm btn-sm-ghost" style="margin-left:6px;padding:1px 6px;font-size:11px;">🔄 Muat Model</button></label>
+                <select id="embed-model-select" style="display:none; margin-bottom:6px;"></select>
+                <input type="text" id="llm-embed-model" placeholder="gemini-embedding-001 / text-embedding-004 / nomic-embed-text">
+              </div>
+              <div class="form-group">
+                <label>PDF Extractor Engine (Python)</label>
+                <select id="pdf-engine">
+                  <option value="auto">Auto (Docling → PyMuPDF → pypdf)</option>
+                  <option value="pymupdf">PyMuPDF (fitz) — Tercepat</option>
+                  <option value="docling">Docling — Markdown Terstruktur</option>
+                  <option value="pypdf">pypdf — Pure Python</option>
+                </select>
+              </div>
+            </div>
+            <div id="embed-test-msg" class="v2-inline-msg" style="margin-top:6px;"></div>
+          </div>
+
+          <div class="form-footer" style="margin-top:14px;">
+            <button type="submit" class="btn btn-primary">💾 Simpan Pengaturan Pipeline, LLM &amp; Embedding</button>
+            <span id="v2-save-msg" class="v2-inline-msg"></span>
+          </div>
+        </form>
+      </div>
+
+      <!-- TAB 3: PROJECT MANAGEMENT & LINKED MEMO FOLLOW-UP -->
+      <div class="v2-panel" id="panel-threads">
+        <div class="pm-kpi-row">
+          <div class="pm-kpi" data-pm-filter="OPEN"><span>Baru (Open)</span><strong id="pm-kpi-open">0</strong></div>
+          <div class="pm-kpi progress" data-pm-filter="IN_PROGRESS"><span>Tindak Lanjut</span><strong id="pm-kpi-progress">0</strong></div>
+          <div class="pm-kpi wait" data-pm-filter="WAITING_REPLY"><span>Menunggu Balasan</span><strong id="pm-kpi-wait">0</strong></div>
+          <div class="pm-kpi done" data-pm-filter="DONE"><span>Selesai ✓</span><strong id="pm-kpi-done">0</strong></div>
         </div>
-        <div id="session-feedback" class="session-feedback"></div>
+        <div class="v2-toolbar">
+          <div class="v2-parallel-box">
+            <select id="pm-filter-select" class="pm-status-sel">
+              <option value="ALL">Semua Status</option>
+              <option value="OPEN">Baru (Open)</option>
+              <option value="IN_PROGRESS">Tindak Lanjut</option>
+              <option value="WAITING_REPLY">Menunggu Balasan</option>
+              <option value="DONE">Selesai ✓</option>
+            </select>
+            <button type="button" id="btn-auto-link-memos" class="btn-sm btn-sm-primary">🔗 Auto-Link Memo Terkait</button>
+            <span id="pm-msg" class="v2-inline-msg"></span>
+          </div>
+          <button type="button" id="btn-open-new-thread" class="btn btn-primary">+ Buat Proyek / Issue</button>
+        </div>
+
+        <div id="pm-new-form-wrap" class="v2-card-sub" style="display:none; margin-bottom:14px;">
+          <form id="form-new-thread">
+            <div class="form-grid">
+              <div class="form-group"><label>Judul Permasalahan / Proyek</label><input type="text" id="pm-new-title" placeholder="Contoh: Tindak Lanjut Rapat Koordinasi Q4" required></div>
+              <div class="form-group"><label>Prioritas</label><select id="pm-new-prio"><option value="LOW">LOW</option><option value="MEDIUM" selected>MEDIUM</option><option value="HIGH">HIGH</option><option value="URGENT">URGENT</option></select></div>
+              <div class="form-group"><label>PIC / Penanggung Jawab</label><input type="text" id="pm-new-pic" placeholder="Nama / Unit"></div>
+              <div class="form-group"><label>Target Selesai</label><input type="date" id="pm-new-due"></div>
+              <div class="form-group" style="grid-column:1 / -1;"><label>Catatan Tindak Lanjut</label><input type="text" id="pm-new-notes" placeholder="Langkah tindak lanjut yang diperlukan..."></div>
+            </div>
+            <div class="form-footer"><button type="submit" class="btn btn-primary">Simpan Proyek</button></div>
+          </form>
+        </div>
+
+        <div id="pm-threads-grid" class="pm-grid">
+          <div class="v2-empty">Memuat daftar proyek tindak lanjut...</div>
+        </div>
+      </div>
+
+      <!-- TAB 4: TELEMETRY & VECTOR EXPLORER -->
+      <div class="v2-panel" id="panel-explorer">
+        <div class="v2-kpi-row" id="explorer-kpis">
+          <div class="v2-kpi"><span>Total Naskah</span><strong id="kpi-docs">0</strong></div>
+          <div class="v2-kpi"><span>Full PDF Tersimpan</span><strong id="kpi-pdfs">0</strong></div>
+          <div class="v2-kpi"><span>Vector Chunks</span><strong id="kpi-chunks">0</strong></div>
+          <div class="v2-kpi"><span>Balasan LLM</span><strong id="kpi-llm">0</strong></div>
+        </div>
+
+        <div class="v2-search-bar">
+          <input type="text" id="vector-search-input" placeholder="Cari konteks surat secara semantik di Vector DB (misal: rapat koordinasi, surat perintah, disposisi)...">
+          <button type="button" id="btn-vector-search" class="btn btn-primary">🔍 Cari Vector</button>
+        </div>
+        <div id="vector-search-results" class="v2-search-results" style="display:none;"></div>
+
+        <div class="v2-toolbar" style="margin-bottom:10px;">
+          <div class="v2-parallel-box">
+            <label class="v2-check-inline"><input type="checkbox" id="exp-select-all"> <strong>Select All</strong></label>
+            <button type="button" id="btn-exp-bulk-delete" class="btn-sm btn-danger-sm" disabled>🗑 Hapus Terpilih (0)</button>
+            <span id="exp-msg" class="v2-inline-msg"></span>
+          </div>
+          <button type="button" id="btn-exp-refresh" class="btn-sm btn-sm-ghost">🔄 Refresh</button>
+        </div>
+
+        <div class="v2-table-wrap">
+          <table class="v2-table">
+            <thead>
+              <tr>
+                <th style="width:36px;text-align:center;"><input type="checkbox" id="exp-select-all-th" title="Pilih semua"></th>
+                <th>Nomor / Perihal</th>
+                <th>Disposisi (Dari → Kepada)</th>
+                <th>Detail / FB Staff</th>
+                <th>PDF &amp; Vector</th>
+                <th>Balasan LLM</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="explorer-tbody">
+              <tr><td colspan="7" style="text-align:center;opacity:0.6;">Belum ada data telemetri naskah.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   </details>
 
-  <!-- Unified Multi-State Cyber Stage & Live Progress HUD (Replaces everything below settings) -->
+  <!-- Centered Popup Modal for Document Telemetry Detail -->
+  <div id="doc-detail-modal" class="v2-modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
+    <div class="v2-modal-dialog">
+      <div class="v2-modal-header">
+        <strong id="doc-detail-title">Detail Telemetri Naskah</strong>
+        <div class="acc-btns">
+          <button type="button" id="btn-copy-doc-detail" class="btn-sm btn-sm-ghost">📋 Salin JSON</button>
+          <button type="button" id="btn-close-doc-detail" class="btn-sm btn-danger-sm">✕ Tutup</button>
+        </div>
+      </div>
+      <div class="v2-modal-body">
+        <pre id="doc-detail-json" class="v2-json-pre"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified Multi-State Cyber Stage & Live Progress HUD -->
   <div class="stage-container">
     <div class="stage" id="stage" title="Klik kanvas untuk jeda/lanjut animasi">
       <canvas id="bg"></canvas>
@@ -125,12 +369,11 @@
       <div class="vig"></div>
       <div class="flash" id="flash"></div>
 
-      <!-- Top HUD with Badge, Title, Rule, Breadcrumb and Fullscreen Action -->
       <div class="hud">
         <div class="left">
           <div class="row1">
             <span class="badge" id="badge">STAGE 01 / 06</span>
-            <span class="title" id="title">SESI PROFIL & OTENTIKASI</span>
+            <span class="title" id="title">SIDIA AI v2.0 — MULTI-ACCOUNT &amp; VECTOR READY</span>
           </div>
           <div class="rule" id="rule"></div>
           <div class="sub" id="sub"></div>
@@ -143,14 +386,13 @@
         </div>
       </div>
 
-      <!-- Bottom Realtime Telemetry & Batch Progress Ribbon -->
       <div class="stage-telemetry" id="stage-telem">
         <div class="st-left">
-          <div class="st-item"><span class="st-k">KATEGORI</span><span class="st-v highlight" id="st-menu">Naskah Masuk</span></div>
-          <div class="st-item"><span class="st-k">PROGRESS DOKUMEN</span><span class="st-v" id="st-doc">Doc 0 / -</span></div>
-          <div class="st-item"><span class="st-k">SPEED & ETA</span><span class="st-v" id="st-speed">Standby • ETA -</span></div>
+          <div class="st-item"><span class="st-k">KATEGORI / NASKAH</span><span class="st-v highlight" id="st-menu">Naskah Masuk</span></div>
+          <div class="st-item"><span class="st-k">PROGRESS &amp; PDF</span><span class="st-v" id="st-doc">Doc 0 / -</span></div>
+          <div class="st-item"><span class="st-k">WORKERS &amp; VECTOR</span><span class="st-v" id="st-speed">Standby</span></div>
           <div class="st-item st-item-clickable" id="st-log-trigger" title="Klik untuk memperbesar / melihat riwayat log">
-            <span class="st-k">STATUS</span>
+            <span class="st-k">STATUS LIVE</span>
             <span class="st-v" id="st-detail">Sistem Siap <span class="st-log-badge">⤢ Log</span></span>
           </div>
         </div>
@@ -160,10 +402,9 @@
         </div>
       </div>
 
-      <!-- Expandable Terminal Log Drawer -->
       <div class="log-drawer" id="log-drawer">
         <div class="ld-header">
-          <div class="ld-title"><span>📟</span> <strong>LOG TERMINAL AKTIF</strong></div>
+          <div class="ld-title"><span>📟</span> <strong>LOG TERMINAL PARALEL</strong></div>
           <div class="ld-actions">
             <button type="button" id="btn-copy-log" class="ld-btn ld-btn-copy">📋 Salin Log</button>
             <button type="button" id="btn-clear-log" class="ld-btn">Bersihkan</button>
@@ -176,7 +417,38 @@
   </div>
 </div>
 
+<!-- Floating RAG AI Chatbot (Bottom Right) -->
+<button type="button" id="chat-fab" class="chat-fab" title="Buka Asisten AI Knowledge Base (Vector RAG)">💬</button>
+<div id="chat-widget" class="chat-widget" role="dialog" aria-label="SIDIA AI Chatbot">
+  <div class="chat-header">
+    <div>
+      <div class="chat-header-title">🤖 SIDIA AI Knowledge Base</div>
+      <div class="chat-header-sub">Vector DB + Relasi Memo &amp; Status Proyek</div>
+    </div>
+    <div class="chat-header-btns">
+      <button type="button" id="chat-clear" class="chat-icon-btn" title="Bersihkan Riwayat">🗑</button>
+      <button type="button" id="chat-close" class="chat-icon-btn" title="Tutup">✕</button>
+    </div>
+  </div>
+  <div class="chat-prompts">
+    <button type="button" class="chat-chip">Mana memo yang belum selesai?</button>
+    <button type="button" class="chat-chip">Ringkas surat masuk terbaru</button>
+    <button type="button" class="chat-chip">Tampilkan memo saling berbalasan</button>
+  </div>
+  <div id="chat-messages" class="chat-messages"></div>
+  <div class="chat-input-row">
+    <input type="text" id="chat-input" placeholder="Tanyakan isi surat, PDF, atau tindak lanjut..." autocomplete="off">
+    <button type="button" id="chat-send">Kirim</button>
+  </div>
+</div>
+
 <script src="/js/decision-grid.js"></script>
+<script src="/js/modules/api.js"></script>
+<script src="/js/modules/accountsUI.js"></script>
+<script src="/js/modules/pipelineUI.js"></script>
+<script src="/js/modules/threadsUI.js"></script>
+<script src="/js/modules/explorerUI.js"></script>
+<script src="/js/modules/chatbotUI.js"></script>
 <script src="/js/dashboard.js"></script>
 </body>
 </html>

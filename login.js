@@ -26,8 +26,13 @@ const { clickPilihButton } = require('./pilihButton');
  * @returns {Promise<boolean>} true if successfully logged in via injected session
  */
 async function injectSavedSession(page, config) {
-    const sessionFile = path.join(__dirname, 'data', 'session.json');
-    if (!fs.existsSync(sessionFile)) return false;
+    const accountId = (config && config.accountId) || process.env.SIDIA_ACCOUNT_ID || null;
+    const perAccountFile = accountId ? path.join(__dirname, 'data', 'sessions', `${accountId}.json`) : null;
+    const defaultFile = path.join(__dirname, 'data', 'session.json');
+    const sessionFile = (perAccountFile && fs.existsSync(perAccountFile))
+        ? perAccountFile
+        : (!accountId && fs.existsSync(defaultFile) ? defaultFile : null);
+    if (!sessionFile || !fs.existsSync(sessionFile)) return false;
 
     try {
         const raw = fs.readFileSync(sessionFile, 'utf8');
@@ -469,12 +474,21 @@ async function attemptLogin(page, config = {}) {
                 try {
                     await page.reload({ waitUntil: 'networkidle2' });
                     await sleep(2000);
-                    await fillField(page, SELECTORS.login.username, config.username);
-                    await fillField(page, SELECTORS.login.password, config.password);
+                    await typeIntoField(page, SELECTORS.login.username, config.username, 'Username');
+                    await typeIntoField(page, SELECTORS.login.password, config.password, 'Password');
                     await waitForLoginButtonEnabled(page);
                     await sleep(1200);
                 } catch (e) {
                     console.log(chalk.gray(`  → Reload status: ${e.message}`));
+                }
+            } else if (loginError.toLowerCase().includes('harus diisi')) {
+                console.log(chalk.yellow('  🔄 Form kosong terdeteksi, mengisi ulang username & password...'));
+                try {
+                    await typeIntoField(page, SELECTORS.login.username, config.username, 'Username');
+                    await typeIntoField(page, SELECTORS.login.password, config.password, 'Password');
+                    await sleep(800);
+                } catch (e) {
+                    console.log(chalk.gray(`  → Refill status: ${e.message}`));
                 }
             }
         }

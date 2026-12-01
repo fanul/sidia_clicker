@@ -28,7 +28,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-rem --- 2. Pengecekan dan Penginstallan Modul / Dependencies ---
+rem --- 2. Pengecekan dan Penginstallan Modul / Dependencies Node.js ---
 set "NEED_INSTALL=0"
 if not exist "node_modules\" set "NEED_INSTALL=1"
 if not exist "node_modules\sqlite-vec\" set "NEED_INSTALL=1"
@@ -36,7 +36,7 @@ if not exist "node_modules\chart.js\" set "NEED_INSTALL=1"
 if not exist "node_modules\puppeteer\" set "NEED_INSTALL=1"
 
 if "%NEED_INSTALL%"=="0" (
-    node -e "require('sqlite-vec'); require('chart.js'); require('dotenv'); require('puppeteer'); require('puppeteer-extra');" >nul 2>&1
+    node -e "require('sqlite-vec'); require('chart.js'); require('dotenv'); require('./browser');" >nul 2>&1
     if errorlevel 1 set "NEED_INSTALL=1"
 )
 
@@ -59,9 +59,41 @@ if not exist ".env" (
     )
 )
 
-rem --- 4. Migrasi Database SQLite ---
+rem --- 4. Migrasi Database (Alembic Python + SQLite-Vec) ---
 if not exist "data" mkdir "data"
-echo [INFO] Memeriksa dan menjalankan migrasi database SQLite...
+if not exist "data\pdfs" mkdir "data\pdfs"
+if not exist "data\sessions" mkdir "data\sessions"
+
+set "PY_EXE="
+if exist ".venv\Scripts\python.exe" (
+    set "PY_EXE=.venv\Scripts\python.exe"
+) else (
+    where python >nul 2>&1
+    if not errorlevel 1 (
+        echo [INFO] Menyiapkan Python virtual environment ^(.venv^) untuk Alembic & PDF Worker...
+        python -m venv .venv
+        if exist ".venv\Scripts\python.exe" (
+            set "PY_EXE=.venv\Scripts\python.exe"
+            echo [INFO] Menginstall Python dependencies ^(alembic, sqlalchemy, pymupdf, pypdf^)...
+            ".venv\Scripts\python.exe" -m pip install --quiet --upgrade pip
+            ".venv\Scripts\python.exe" -m pip install --quiet -r python\requirements.txt
+        )
+    )
+)
+
+if defined PY_EXE (
+    echo [INFO] Menjalankan Alembic database upgrade ^(alembic upgrade head^)...
+    "%PY_EXE%" -m alembic upgrade head
+    if errorlevel 1 (
+        echo [WARN] Alembic upgrade mengalami kendala, memastikan dependencies terpasang...
+        "%PY_EXE%" -m pip install --quiet -r python\requirements.txt
+        "%PY_EXE%" -m alembic upgrade head
+    )
+) else (
+    echo [WARN] Python tidak ditemukan. Melewati Alembic upgrade dan menggunakan Node SQLite migrator.
+)
+
+echo [INFO] Memeriksa dan menjalankan migrasi database SQLite + sqlite-vec...
 node scripts\migrate.js
 if errorlevel 1 (
     echo [ERROR] Migrasi database gagal. Periksa konfigurasi SQLite atau file scripts\migrate.js.

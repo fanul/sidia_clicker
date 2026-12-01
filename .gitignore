@@ -39,3 +39,9 @@ data/
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# v2 Python venv & runtime data
+.venv/
+data/pdfs/
+data/sessions/
+data/.master.key

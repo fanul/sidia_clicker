@@ -102,27 +102,27 @@
       this.world.style.width = this.WW + 'px';
       this.world.style.height = this.WH + 'px';
 
-      // Authentic SIDIA Columns
+      // Authentic SIDIA v2 Columns
       const COLHEAD = [
-        '01 SESI & KREDENSIAL',
+        '01 MULTI-ACCOUNT & SESI',
         '02 INBOX & AGENDA',
-        '03 KOGNITIF & PARSER',
-        '04 FORM & FEEDBACK AI',
-        '05 RATING & COMMIT DB'
+        '03 CRAWLER & FULL PDF',
+        '04 VECTOR DB & LLM AI',
+        '05 FEEDBACK & COMMIT DB'
       ];
 
-      // Authentic SIDIA Nodes / System Operations
+      // Authentic SIDIA v2 Nodes / System Operations
       const SIDIA_NAMES = [
-        // Col 0: Sesi & Otentikasi
-        ['auth_stealth_v3', 'token_recaptcha', 'sidia_session', 'npp_authenticator', 'cookie_vault', 'bypass_bot_score', 'profile_lockfile', 'sso_bridge'],
+        // Col 0: Multi-Account & Sesi
+        ['account_pool', 'worker_parallel', 'sidia_session', 'cookie_vault', 'profile_isolated', 'auth_stealth_v3', 'token_validator', 'sso_bridge'],
         // Col 1: Inbox & Agenda
         ['inbox_crawler', 'agenda_index', 'surat_masuk', 'filter_naskah', 'unread_badge', 'tabel_disposisi', 'batch_queue', 'kategori_route'],
-        // Col 2: Kognitif & Parser
-        ['dom_inspector', 'tombol_lihat', 'perihal_parser', 'lembar_naskah', 'viewer_render', 'agenda_query', 'pengirim_ident', 'ocr_metadata'],
-        // Col 3: Form & Feedback AI
-        ['modal_trigger', 'catatan_disposisi', 'nlp_synthesize', 'textarea_writer', 'instruksi_pejabat', 'template_matcher', 'validasi_input', 'disposisi_ready'],
-        // Col 4: Rating & Commit DB
-        ['star_rating_5', 'dialog_confirm', 'commit_disposisi', 'http_200_ok', 'audit_logger', 'persisted_record', 'telemetry_sync', 'batch_complete']
+        // Col 2: Crawler & Full PDF
+        ['dom_telemetry', 'disposisi_dari', 'detail_disposisi', 'feedback_others', 'full_pdf_btn', 'pdf_verifikasi', 'docling_pymupdf', 'sha256_archive'],
+        // Col 3: Vector DB & LLM AI
+        ['chunk_splitter', 'sqlite_vec_idx', 'cosine_search', 'rag_context', 'llm_provider', 'contextual_reply', 'prompt_engine', 'embed_vectors'],
+        // Col 4: Feedback & Commit DB
+        ['textarea_writer', 'star_rating_5', 'dialog_confirm', 'commit_disposisi', 'alembic_schema', 'nosql_telemetry', 'telemetry_sync', 'batch_complete']
       ];
 
       const SIDIA_TAGS = ['aktif', 'sync', 'antrean', 'tervalidasi', 'ready', 'siap'];
@@ -531,15 +531,21 @@
       }
 
       const hotConfigs = (liveDetails && liveDetails.hot) || this.cs.hot;
+      // Dynamically shift card row positions so start card is never fixed in one spot
+      const dynamicCoords = this.generateDynamicRoute(
+        hotConfigs[0] ? hotConfigs[0].c : 0,
+        hotConfigs.length
+      );
       this.hotCards = hotConfigs.map((h, i) => {
-        const c = this.cardAt(h.c, h.r);
+        const coord = dynamicCoords[i] || h;
+        const c = this.cardAt(coord.c, coord.r);
         c.nameEl.textContent = h.name;
         c.tagEl.textContent = 'live';
         c.el.classList.add('hot');
-        // Typewriter animation on the chip for a live robotic terminal feel
         this.typeText(c.chipEl, h.chip, 22, true);
         return c;
       });
+      this._nextFlowAt = this.time + (this.isRunning ? 4.8 : 6.8);
 
       this.stage.style.setProperty('--acc-rgb', this.cs.rgb);
       if (this.badgeEl) {
@@ -611,39 +617,161 @@
      * Synchronize live automation telemetry from dashboard SSE
      * Accurately aligns camera zoom, titles, hot cards, and metrics with real execution
      */
+    /**
+     * Dynamically hydrate ALL 40 grid cards with real telemetry & rolling live logs
+     * so card text never stays static or repetitive.
+     */
+    _setCardContent(card, tag, pairs, barPct = null) {
+      if (!card || !card.el) return;
+      const esc = (s) => String(s || '-').replace(/[<>]/g, '').slice(0, 26);
+      if (card.tagEl && tag) card.tagEl.textContent = esc(tag).slice(0, 12);
+      const kvEls = card.el.querySelectorAll('.kv');
+      pairs.slice(0, kvEls.length).forEach(([k, v], i) => {
+        const iEl = kvEls[i].querySelector('i');
+        const bEl = kvEls[i].querySelector('b');
+        if (iEl) iEl.textContent = k;
+        if (bEl) bEl.textContent = esc(v);
+      });
+      if (barPct !== null) {
+        const u = card.el.querySelector('.bar u');
+        if (u) u.style.width = `${Math.max(8, Math.min(100, barPct))}%`;
+      }
+    }
+
+    applyLiveLogs(logs = []) {
+      if (!Array.isArray(logs) || logs.length === 0 || !this.cards || this.cards.length === 0) return;
+      const recent = logs.slice(-24).reverse();
+      if (recent[0] === this._lastLogHead) return;
+      this._lastLogHead = recent[0];
+
+      // Spread newest real log events dynamically across Col 0 (bottom rows) & Col 4 (activity stream)
+      recent.slice(0, 12).forEach((raw, idx) => {
+        const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+        const accMatch = clean.match(/^\[([^\]]+)\]\s*(.*)$/);
+        const acc = accMatch ? accMatch[1] : 'SYS';
+        const msg = accMatch ? accMatch[2] : clean;
+        const tag = /❌|💥|error|gagal/i.test(msg) ? 'error'
+          : (/⚠|warning|notif/i.test(msg) ? 'warn'
+          : (/✓|selesai|berhasil|embedded/i.test(msg) ? 'ok ✓'
+          : (/\[EMBED\]|vector/i.test(msg) ? 'embed' : 'live')));
+        const col = idx < 6 ? 4 : 0;
+        const row = (idx % 6) + 2;
+        this._setCardContent(this.cardAt(col, row), tag, [
+          ['src', acc],
+          ['event', msg.slice(0, 24)],
+          ['info', msg.length > 24 ? msg.slice(24, 48) : 'stream aktif']
+        ], 35 + ((idx * 13 + logs.length * 7) % 62));
+      });
+    }
+
+    applyTelemetryFeed(feed) {
+      if (!feed || !this.cards || this.cards.length === 0) return;
+      this.latestFeed = feed;
+      this._feedTick = (this._feedTick || 0) + 1;
+      const summary = feed.summary || {};
+      const docs = Array.isArray(feed.documents) ? feed.documents : [];
+      const pool = feed.pool || {};
+      const workers = Array.isArray(pool.activeWorkers) ? pool.activeWorkers : [];
+
+      // Col 0 Row 0-1: Pool & Live Summary
+      this._setCardContent(this.cardAt(0, 0), workers.length > 0 ? 'running' : 'ready', [
+        ['paralel', `${pool.activeCount || 0} / ${pool.maxConcurrent || 2}`],
+        ['antrean', `${pool.queuedCount || 0} akun`],
+        ['aktif', workers[0] ? workers[0].username : 'standby']
+      ], workers.length > 0 ? 88 : 40);
+
+      this._setCardContent(this.cardAt(0, 1), 'vector db', [
+        ['dokumen', `${summary.total_docs || 0} naskah`],
+        ['pdf', `${summary.pdf_docs || 0} file`],
+        ['embedded', `${summary.total_vectors || 0}/${summary.total_chunks || 0}`]
+      ], summary.total_chunks > 0 ? Math.round(((summary.total_vectors || 0) / summary.total_chunks) * 100) : 15);
+
+      // Rotate real documents across ALL rows of Col 1, 2, 3 so every card shows live telemetry
+      for (let r = 0; r < this.ROWS; r++) {
+        if (docs.length > 0) {
+          const d = docs[(r + this._feedTick) % docs.length];
+          const disp = d.disposisi || {};
+          this._setCardContent(this.cardAt(1, r), d.status || 'crawl', [
+            ['naskah', d.nomor_naskah || d.id],
+            ['perihal', d.perihal || d.menu || 'Naskah Masuk'],
+            ['tgl', d.tanggal || (d.updated_at || '').slice(0, 10)]
+          ], d.status === 'PROCESSED' ? 100 : 55);
+
+          this._setCardContent(this.cardAt(2, r), d.has_pdf ? 'pdf ✓' : 'telemetri', [
+            ['dari', disp.dari || d.pengirim || '-'],
+            ['kepada', disp.kepada || '-'],
+            ['pesan', disp.pesan || (d.has_pdf ? `${d.pdf_pages}p (${d.pdf_extractor})` : 'tercatat')]
+          ], d.has_pdf ? 95 : 65);
+
+          this._setCardContent(this.cardAt(3, r), d.vector_count > 0 ? 'embed ✓' : 'chunk', [
+            ['vector', `${d.vector_count || 0}/${d.chunk_count || 0} chunk`],
+            ['detail', `${d.detail_disposisi_count || 0} disp • ${d.feedback_others_count || 0} fb`],
+            ['llm', d.llm_reply || d.llm_model || 'siap RAG']
+          ], d.vector_count > 0 ? 100 : 30);
+        }
+      }
+
+      // Col 4 Row 0-1: Aggregated Commit & RAG Stats
+      this._setCardContent(this.cardAt(4, 0), 'sqlite-vec', [
+        ['total', `${summary.total_docs || 0} dok`],
+        ['selesai', `${summary.processed_docs || 0} ok`],
+        ['llm_fb', `${summary.llm_docs || 0} balasan`]
+      ], summary.total_docs > 0 ? Math.round(((summary.processed_docs || 0) / summary.total_docs) * 100) : 20);
+
+      if (docs[0]) {
+        const d0 = docs[0];
+        this._setCardContent(this.cardAt(4, 1), 'terbaru', [
+          ['doc_id', d0.id],
+          ['disp_lain', `${d0.disposisi_others_count || 0} relasi`],
+          ['update', (d0.updated_at || '').slice(11, 19) || 'terkini']
+        ], 90);
+      }
+    }
+
     syncState(isRunning, telem) {
       this.isRunning = isRunning;
+      const summary = (this.latestFeed && this.latestFeed.summary) || {};
+      const activeWorkers = Array.isArray(telem.activeWorkers) ? telem.activeWorkers : [];
+      const docInfo = telem.lastDocInfo || null;
+      const pdfInfo = telem.lastPdfInfo || null;
+      const llmInfo = telem.lastLlmInfo || null;
 
       // Update bottom telemetry ribbon
-      if (this.stMenu) this.stMenu.textContent = telem.currentMenu || 'Naskah Masuk';
+      if (this.stMenu) this.stMenu.textContent = telem.currentMenu || (docInfo && docInfo.nomor_naskah) || 'Naskah Masuk';
       if (this.stDoc) {
-        this.stDoc.textContent = `Doc ${telem.currentDocIndex || 0} / ${telem.totalTarget || '-'}`;
+        const cur = telem.currentDoc || telem.currentDocIndex || 0;
+        const tot = telem.totalTarget || summary.total_docs || '-';
+        this.stDoc.textContent = `Doc ${cur} / ${tot} • PDF ${summary.pdf_docs || 0}`;
       }
       if (this.stSpeed) {
         if (isRunning) {
-          const etaText = telem.etaSec ? `ETA ~${Math.ceil(telem.etaSec / 60)} mnt` : 'ETA -';
-          this.stSpeed.textContent = `~${telem.avgSecPerDoc || 18}s/dok • ${etaText}`;
+          this.stSpeed.textContent = `Worker ${activeWorkers.length || 1} aktif • Vec ${summary.total_vectors || 0}`;
         } else {
-          this.stSpeed.textContent = 'Standby • ETA -';
+          this.stSpeed.textContent = `DB ${summary.total_docs || 0} dok • ${summary.total_chunks || 0} chunks`;
         }
       }
       if (this.stDetail) {
-        this.stDetail.textContent = telem.actionDetail || (isRunning ? 'Memproses naskah...' : 'Sistem Siap');
+        const detailTxt = telem.detail || telem.actionDetail || (isRunning ? 'Memproses naskah...' : (telem.lastError || 'Sistem Siap'));
+        this.stDetail.innerHTML = `${String(detailTxt).replace(/[<>]/g, '')} <span class="st-log-badge">⤢ Log</span>`;
       }
       if (this.stPctVal) {
-        this.stPctVal.textContent = `${telem.percent || 0}%`;
+        this.stPctVal.textContent = `${telem.pct || telem.percent || 0}%`;
       }
       if (this.stBarFill) {
-        this.stBarFill.style.width = `${telem.percent || 0}%`;
+        this.stBarFill.style.width = `${telem.pct || telem.percent || 0}%`;
       }
 
       if (!isRunning) {
-        // While idle, smooth panoramic overview
         if (this.lastStageKey !== 'idle') {
           this.lastStageKey = 'idle';
           this.badgeEl.textContent = 'SISTEM STANDBY';
-          this.titleEl.textContent = 'SIDIA AI READY — MENUNGGU PERINTAH';
-          this.subSegs = ['Sesi Chrome Port 9222 Terdeteksi', 'Profil Aktif Tersimpan', 'Siap Jalankan Otomasi'];
+          this.titleEl.textContent = 'SIDIA AI v2.0 — MULTI-ACCOUNT & VECTOR READY';
+          this.subSegs = [
+            `Database: ${summary.total_docs || 0} Naskah`,
+            `PDF Tersimpan: ${summary.pdf_docs || 0}`,
+            `Vector Chunks: ${summary.total_chunks || 0}`,
+            `LLM Replies: ${summary.llm_docs || 0}`
+          ];
           this.renderSub();
           this.pillEls.forEach(p => p.classList.remove('on'));
           this.hotCards.forEach(c => c.el.classList.remove('hot'));
@@ -652,78 +780,87 @@
         return;
       }
 
-      // Map current step key to appropriate stage
-      const stepKey = telem.currentStepKey || 'opening_doc';
+      const stepKey = telem.stage || telem.currentStepKey || 'opening_doc';
       let stageIdx = 0;
       if (stepKey === 'auth') stageIdx = 0;
       else if (stepKey === 'navigating' || stepKey === 'tab_selection') stageIdx = 1;
-      else if (stepKey === 'scanning' || stepKey === 'opening_doc') stageIdx = 2;
+      else if (stepKey === 'scanning' || stepKey === 'opening_doc' || stepKey === 'pdf_vector') stageIdx = 2;
       else if (stepKey === 'feedback_modal' || stepKey === 'typing' || stepKey === 'skipping') stageIdx = 3;
       else if (stepKey === 'rating' || stepKey === 'saving') stageIdx = 4;
       else if (stepKey === 'completed') stageIdx = 5;
 
-      const docIdx = telem.currentDocIndex || 1;
+      const docIdx = telem.currentDoc || telem.currentDocIndex || 1;
       const targetTot = telem.totalTarget || '-';
       const menuName = telem.currentMenu || 'Naskah Masuk';
-
-      // Detect state or document change to trigger synchronized camera move
+      const accName = telem.currentAccount || (activeWorkers[0] && activeWorkers[0].username) || 'Worker';
       const stateChanged = (this.lastStageKey !== stepKey) || (this.lastDocIndex !== docIdx);
+
+      const liveChip0 = `${accName} · ${menuName}`;
+      const liveChip1 = docInfo && (docInfo.perihal || docInfo.nomor_naskah)
+        ? `${docInfo.nomor_naskah || ''} ${docInfo.perihal || ''}`.trim().slice(0, 38)
+        : (pdfInfo ? `PDF ${pdfInfo.pages} hal (${pdfInfo.extractor})` : (telem.stageLabel || 'Memproses...'));
+      const liveChip2 = llmInfo && llmInfo.reply
+        ? `LLM: "${llmInfo.reply.slice(0, 32)}"`
+        : (telem.detail || 'Aktif').slice(0, 38);
 
       if (stateChanged) {
         this.lastStageKey = stepKey;
         this.lastDocIndex = docIdx;
 
-        let dynamicTitle = `MEMPROSES DOKUMEN ${docIdx} DARI ${targetTot}`;
+        let dynamicTitle = `[${accName}] ${telem.stageLabel || 'MEMPROSES NASKAH'}`;
         let dynamicBadge = `DOK ${docIdx} / ${targetTot}`;
-        let dynamicSub = `SIDIA v3.2 · ${menuName} · Doc #${docIdx} · ${telem.currentStep || 'Aktif'}`;
+        let dynamicSub = `${accName} · ${menuName} · ${telem.detail || 'Aktif'}`;
 
         if (stageIdx === 0) {
-          dynamicTitle = 'SESI PROFIL & OTENTIKASI STEALTH';
-          dynamicBadge = 'AUTH 01';
-          dynamicSub = 'Menghubungkan Sesi Chrome · Bypass Token reCAPTCHA';
+          dynamicTitle = `MULTI-ACCOUNT POOL · ${activeWorkers.length || 1} WORKER AKTIF`;
+          dynamicBadge = `AUTH · ${accName}`;
+          dynamicSub = `Otentikasi Profil Terisolasi · Sesi Aktif ${accName}`;
         } else if (stageIdx === 1) {
-          dynamicTitle = `NAVIGASI MENU · ${menuName.toUpperCase()}`;
+          dynamicTitle = `NAVIGASI INBOX · ${menuName.toUpperCase()}`;
           dynamicBadge = `INBOX (${targetTot} DOK)`;
-          dynamicSub = `Pindai Sidebar · Target ${targetTot} Naskah Masuk`;
+          dynamicSub = `Akun ${accName} · Memindai Badge & Tabel Disposisi`;
         } else if (stageIdx === 2) {
-          dynamicTitle = `MEMBUKA DOKUMEN KE-${docIdx} DARI ${targetTot}`;
-          dynamicBadge = `DOK ${docIdx} / ${targetTot}`;
-          dynamicSub = `Inspeksi Tombol Lihat · Membuka Lembar Disposisi`;
+          dynamicTitle = stepKey === 'pdf_vector'
+            ? `FULL PDF & VECTOR EMBEDDING · DOK #${docIdx}`
+            : `CRAWLING TELEMETRI NASKAH · DOK #${docIdx}`;
+          dynamicBadge = stepKey === 'pdf_vector' ? 'PDF + VEC' : `CRAWL ${docIdx}/${targetTot}`;
+          dynamicSub = docInfo
+            ? `Dari: ${docInfo.dari || '-'} → Kepada: ${docInfo.kepada || '-'} · Detail: ${docInfo.detail_count || 0} · FB Staff: ${docInfo.feedback_count || 0}`
+            : (telem.detail || 'Mengumpulkan telemetri & mengunduh Full PDF');
         } else if (stageIdx === 3) {
-          dynamicTitle = `SINTESIS CATATAN DISPOSISI AI · DOK #${docIdx}`;
-          dynamicBadge = `AI FEEDBACK`;
-          dynamicSub = `Form Feedback Terbuka · Input Pesan: "dipedomani dan dilaksanakan"`;
+          dynamicTitle = llmInfo ? `LLM CONTEXTUAL FEEDBACK · ${llmInfo.model || 'AI'}` : `INPUT FEEDBACK DISPOSISI · DOK #${docIdx}`;
+          dynamicBadge = llmInfo ? 'LLM AI' : 'FEEDBACK';
+          dynamicSub = llmInfo
+            ? `Balasan LLM: "${llmInfo.reply.slice(0, 75)}"`
+            : (telem.detail || 'Mengisi catatan disposisi pada form');
         } else if (stageIdx === 4) {
-          dynamicTitle = `PENILAIAN BINTANG 5 & SIMPAN · DOK #${docIdx}`;
-          dynamicBadge = `SIMPAN 5★`;
-          dynamicSub = `Rating 5 Bintang Dipilih · Konfirmasi Dialog · Kirim ke Server`;
+          dynamicTitle = `SIMPAN DISPOSISI & COMMIT SQLITE-VEC · DOK #${docIdx}`;
+          dynamicBadge = `COMMIT`;
+          dynamicSub = `Menyimpan Feedback, Telemetri & Vector ke Database`;
         } else if (stageIdx === 5) {
-          dynamicTitle = `SELURUH ${targetTot} DOKUMEN SELESAI DIPROSES`;
+          dynamicTitle = `SELURUH WORKER SELESAI (${summary.total_docs || docIdx} DOKUMEN)`;
           dynamicBadge = `SELESAI 100%`;
-          dynamicSub = `Batch Selesai · Seluruh Catatan Disposisi Tersimpan Sukses`;
+          dynamicSub = `Total PDF: ${summary.pdf_docs || 0} · Vector Chunks: ${summary.total_chunks || 0} · LLM: ${summary.llm_docs || 0}`;
         }
-
-        const docTitle = telem.docPerihal ? `"${telem.docPerihal.slice(0, 32)}..."` : (stageIdx === 3 ? 'Catatan: Dipedomani' : `doc_${docIdx}_stream`);
-        const stepDetail = telem.actionDetail || (stageIdx === 4 ? 'Rating 5★ · Simpan' : (telem.currentStep || 'Aktif'));
 
         const customHot = [
           {
             c: this.CASES[stageIdx].hot[0].c,
             r: this.CASES[stageIdx].hot[0].r,
-            name: this.CASES[stageIdx].hot[0].name,
-            chip: `${menuName} (${docIdx}/${targetTot})`
+            name: accName,
+            chip: liveChip0
           },
           {
             c: this.CASES[stageIdx].hot[1].c,
             r: this.CASES[stageIdx].hot[1].r,
-            name: docTitle,
-            chip: telem.docPerihal ? telem.docPerihal.slice(0, 36) : (telem.currentStep || 'Memproses...')
+            name: (docInfo && docInfo.nomor_naskah) ? docInfo.nomor_naskah.slice(0, 24) : `doc_${docIdx}_stream`,
+            chip: liveChip1
           },
           {
             c: this.CASES[stageIdx].hot[2].c,
             r: this.CASES[stageIdx].hot[2].r,
-            name: stageIdx === 3 ? 'feedback_writer' : 'disposisi_commit',
-            chip: stepDetail
+            name: llmInfo ? (llmInfo.model || 'llm_reply') : (pdfInfo ? 'pdf_vector' : 'disposisi_commit'),
+            chip: liveChip2
           }
         ];
 
@@ -733,24 +870,10 @@
           sub: dynamicSub,
           hot: customHot
         });
-      } else {
-        // Continuous label updates if within same stage
-        if (this.hotCards && this.hotCards.length === 3) {
-          const chip0 = `${menuName} (${docIdx}/${targetTot})`;
-          const chip1 = telem.docPerihal ? telem.docPerihal.slice(0, 36) : (telem.currentStep || 'Memproses...');
-          const chip2 = telem.actionDetail || 'Aktif';
-
-          if (this.hotCards[0].chipEl.textContent !== chip0) {
-            this.typeText(this.hotCards[0].chipEl, chip0, 20, true);
-          }
-          if (this.hotCards[1].chipEl.textContent !== chip1) {
-            this.typeText(this.hotCards[1].chipEl, chip1, 20, true);
-            if (telem.docPerihal) this.hotCards[1].nameEl.textContent = `"${telem.docPerihal.slice(0, 28)}..."`;
-          }
-          if (this.hotCards[2].chipEl.textContent !== chip2) {
-            this.typeText(this.hotCards[2].chipEl, chip2, 20, true);
-          }
-        }
+      } else if (this.hotCards && this.hotCards.length === 3) {
+        if (this.hotCards[0].chipEl.textContent !== liveChip0) this.typeText(this.hotCards[0].chipEl, liveChip0, 20, true);
+        if (this.hotCards[1].chipEl.textContent !== liveChip1) this.typeText(this.hotCards[1].chipEl, liveChip1, 20, true);
+        if (this.hotCards[2].chipEl.textContent !== liveChip2) this.typeText(this.hotCards[2].chipEl, liveChip2, 20, true);
       }
     }
 
@@ -952,6 +1075,101 @@
       }
     }
 
+    /**
+     * Dynamic Infinity-Flow Route Generator
+     * Picks a non-repeating random starting card and traces a left-to-right path across columns.
+     */
+    generateDynamicRoute(preferredStartCol = 0, hopCount = 3) {
+      const maxStartCol = Math.max(0, this.COLS - hopCount);
+      // Shift starting column slightly for infinite-view variety
+      const colShift = Math.floor(Math.random() * 2);
+      const startCol = Math.min(maxStartCol, Math.max(0, (preferredStartCol + colShift) % (maxStartCol + 1)));
+
+      let r = Math.floor(Math.random() * this.ROWS);
+      if (r === this._lastStartRow) r = (r + 2 + Math.floor(Math.random() * 4)) % this.ROWS;
+      this._lastStartRow = r;
+
+      const coords = [];
+      for (let i = 0; i < hopCount; i++) {
+        const c = Math.min(this.COLS - 1, startCol + i);
+        if (i > 0) {
+          const delta = Math.floor(Math.random() * 5) - 2; // -2..+2 vertical lane hop
+          r = Math.max(0, Math.min(this.ROWS - 1, r + delta));
+        }
+        coords.push({ c, r });
+      }
+      return coords;
+    }
+
+    /**
+     * Spawns an autonomous dynamic beam wave across random left-to-right cards
+     * and smoothly glides the camera to create an infinite card-block view.
+     */
+    triggerInfinityFlowWave() {
+      const palette = ['77,163,255', '255,210,63', '160,130,255', '255,106,43', '255,63,208', '50,220,130'];
+      const waveRgb = this.isRunning ? this.cs.rgb : palette[Math.floor(Math.random() * palette.length)];
+      const hops = this.isRunning ? 3 : 4;
+      const startCol = this.isRunning ? Math.floor(Math.random() * 3) : Math.floor(Math.random() * 2);
+      const coords = this.generateDynamicRoute(startCol, hops);
+
+      // Clear old hot highlights
+      for (const c of this.hotCards) {
+        c.el.classList.remove('hot');
+        if (c.chipEl && c.chipEl._typeTimer) clearInterval(c.chipEl._typeTimer);
+        c.chipEl.textContent = '';
+        c.chipEl.classList.remove('typing');
+      }
+
+      const feedDocs = (this.latestFeed && this.latestFeed.documents) || [];
+      const sampleDoc = feedDocs.length > 0 ? feedDocs[Math.floor(Math.random() * feedDocs.length)] : null;
+      const waveChips = sampleDoc
+        ? [
+            sampleDoc.nomor_naskah || sampleDoc.id.slice(0, 14),
+            (sampleDoc.disposisi && sampleDoc.disposisi.dari) || sampleDoc.pengirim || 'telemetri aktif',
+            sampleDoc.vector_count > 0 ? `vector ${sampleDoc.vector_count}c ✓` : 'siap embed',
+            sampleDoc.llm_reply ? sampleDoc.llm_reply.slice(0, 26) : (sampleDoc.status || 'tercatat')
+          ]
+        : ['stream aktif', 'crawling node', 'vector sync', 'ready ✓'];
+
+      this.hotCards = coords.map((pt, i) => {
+        const card = this.cardAt(pt.c, pt.r);
+        card.el.classList.add('hot');
+        this.typeText(card.chipEl, waveChips[i % waveChips.length], 22, true);
+        return card;
+      });
+
+      this.cs = { ...this.cs, rgb: waveRgb };
+      this.stage.style.setProperty('--acc-rgb', waveRgb);
+      this.addRing(this.hotCards[0]);
+
+      const segD = this.isRunning ? 1.05 : 1.25;
+      this.run.paths = [];
+      for (let k = 0; k < this.hotCards.length - 1; k++) {
+        this.run.paths.push({
+          bundle: this.pathBetween(this.hotCards[k], this.hotCards[k + 1]),
+          t0: this.time + k * segD,
+          t1: this.time + (k + 1) * segD
+        });
+        setTimeout(() => { if (this.hotCards[k + 1]) this.addRing(this.hotCards[k + 1]); }, (k + 1) * segD * 1000);
+      }
+
+      // Smooth infinity camera glide following the new dynamic card block
+      const pts = this.hotCards.map(c => this.ctr(c));
+      const baseZ = this.isRunning ? 2.05 : 1.55;
+      const tilt = (Math.random() - 0.5) * 1.4;
+      this.camTraj = {
+        t0: this.time,
+        keys: pts.map((p, idx) => ({
+          t: idx * segD,
+          x: p.x,
+          y: p.y,
+          z: baseZ + (idx % 2 === 0 ? 0.12 : -0.08),
+          r: idx % 2 === 0 ? tilt : -tilt * 0.6
+        }))
+      };
+      this._nextFlowAt = this.time + (this.isRunning ? 4.6 : 6.4);
+    }
+
     drawFg(t, dt) {
       this.fx.setTransform(1, 0, 0, 1, 0, 0);
       this.fx.clearRect(0, 0, this.fgc.width, this.fgc.height);
@@ -976,6 +1194,11 @@
 
       if (!this.paused) {
         this.time += dt;
+        // Continuous Infinity-Flow Engine: dynamically shift start card & beam trajectory
+        if (this._nextFlowAt === undefined) this._nextFlowAt = this.time + 1.2;
+        if (this.time >= this._nextFlowAt) {
+          this.triggerInfinityFlowWave();
+        }
       }
 
       // Smooth camera interpolation:

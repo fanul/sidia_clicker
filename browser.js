@@ -5,6 +5,31 @@
 
 const fs = require('fs');
 const path = require('path');
+const Module = require('module');
+
+// Compatibility shim for Node.js v24+/v26 where yargs@17's extensionless
+// "yargs/yargs" entry under "type": "module" is loaded as ESM and fails with
+// "require is not defined in ES module scope" when required by @puppeteer/browsers.
+const origModuleLoad = Module._load;
+Module._load = function patchedModuleLoad(request, parent, isMain) {
+    if (request === 'yargs/yargs') {
+        try {
+            return origModuleLoad.apply(this, arguments);
+        } catch (err) {
+            const yargsPkgPath = require.resolve('yargs/package.json');
+            const { applyExtends, cjsPlatformShim, Parser, Yargs, processArgv } = require(
+                path.join(path.dirname(yargsPkgPath), 'build', 'index.cjs')
+            );
+            Yargs.applyExtends = (config, cwd, mergeExtends) =>
+                applyExtends(config, cwd, mergeExtends, cjsPlatformShim);
+            Yargs.hideBin = processArgv.hideBin;
+            Yargs.Parser = Parser;
+            return Yargs;
+        }
+    }
+    return origModuleLoad.apply(this, arguments);
+};
+
 const puppeteer = require('puppeteer-extra');
 const StealthPlugin = require('puppeteer-extra-plugin-stealth');
 puppeteer.use(StealthPlugin());
@@ -34,8 +59,11 @@ function getChromeExecutable() {
     return null;
 }
 
-function getProfileDir() {
-    const dir = path.join(__dirname, 'browser-profile');
+function getProfileDir(accountId = null) {
+    const safeId = (accountId || process.env.SIDIA_ACCOUNT_ID || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const dir = safeId
+        ? path.join(__dirname, 'browser-profile', safeId)
+        : path.join(__dirname, 'browser-profile');
     if (!fs.existsSync(dir)) {
         try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
     }
@@ -88,9 +116,13 @@ function cleanProfileLocks(dir) {
  * @param {boolean} headless - Whether to run in headless mode
  * @returns {Promise<Browser>} Configured browser instance
  */
-async function launchBrowser(headless = false) {
+async function launchBrowser(headless = false, options = {}) {
+    const accountId = options.accountId || process.env.SIDIA_ACCOUNT_ID || null;
+    const allowPort9222 = options.allowPort9222 !== undefined ? options.allowPort9222 : !accountId;
+
     // 1. Cek jika user membuka Google Chrome resmi via buka-chrome.bat (Port 9222)
-    if (await isPortOpen(9222)) {
+    // Hanya dipakai pada mode single-account agar worker paralel tidak saling berebut jendela
+    if (allowPort9222 && await isPortOpen(9222)) {
         try {
             console.log(chalk.green('  ✓ Terdeteksi Chrome Port 9222 aktif! Menghubungkan ke browser...'));
             const browser = await puppeteer.connect({
@@ -105,7 +137,7 @@ async function launchBrowser(headless = false) {
     }
 
     const chromeExecutable = getChromeExecutable();
-    const profileDir = getProfileDir();
+    const profileDir = getProfileDir(accountId);
 
     // Bersihkan file lock basi jika proses Chrome sebelumnya terhenti
     cleanProfileLocks(profileDir);

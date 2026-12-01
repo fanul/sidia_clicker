@@ -6,7 +6,15 @@
 const chalk = require('chalk');
 const { sleep } = require('./utils');
 const { clickAndVerify } = require('./verification');
-const { extractDocId, isDocumentResolved, upsertDocument, markDocumentProcessed, markDocumentSkipped, recordPageElements } = require('./db');
+const {
+    extractDocId,
+    isDocumentResolved,
+    upsertDocument,
+    markDocumentProcessed,
+    markDocumentSkipped,
+    recordPageElements
+} = require('./db');
+const { enrichDocumentBeforeFeedback, resolveFeedbackMessage } = require('./src/services/documentEnrichmentService');
 
 /**
  * Smart button finder - searches for buttons using multiple strategies
@@ -131,6 +139,9 @@ async function processSingleDocument(page, config, targetIndex = 0) {
                 return false;
             }
         }
+
+        // STEP 2.5 (v2): Delegate Telemetry Crawling + Full PDF + Vector Embedding to Enrichment Service
+        const enrichment = await enrichDocumentBeforeFeedback(page, currentUrl, docId, targetIndex, config);
 
         // STEP 3: Wait for and click Feedback button with DB Decoupling & Fast Exit
         console.log(chalk.gray('      → Checking for Feedback button (optimized with SQLite metadata)...'));
@@ -296,8 +307,8 @@ async function processSingleDocument(page, config, targetIndex = 0) {
                 textareaFound = true;
                 console.log(chalk.green(`      ✓ Textarea found: ${textareaCheck.id || textareaCheck.name}`));
 
-                // Fill the textarea with the required text from config
-                const feedbackText = config.feedbackMessage || "Dipedomani dan dilaksanakan";
+                // Determine feedback text (LLM contextual reply if toggle ON, otherwise default)
+                const feedbackText = await resolveFeedbackMessage(enrichment, config);
                 console.log(chalk.gray(`      → Filling textarea with: "${feedbackText}"`));
 
                 // First, focus the textarea using JavaScript
