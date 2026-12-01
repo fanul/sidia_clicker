@@ -4,7 +4,7 @@
 
 const { getPublicSettings, saveSettings } = require('../../../settings');
 const { getAppSettings, setAppSettings } = require('../../../db');
-const { testLlmConnection, testEmbeddingConnection, fetchAvailableModels } = require('../../../llmService');
+const { testLlmConnection, testEmbeddingConnection, fetchAvailableModels, getGeminiQuotaStatus } = require('../../../llmService');
 const { sendJson, readBody } = require('../helpers');
 
 function getPublicV2Settings() {
@@ -69,6 +69,15 @@ async function handleSettingsRoutes(req, res, url, pool) {
         };
         try {
             return sendJson(res, 200, await testEmbeddingConnection(merged));
+        } catch (e) {
+            return sendJson(res, 400, { ok: false, message: e.message });
+        }
+    }
+    if (req.method === 'GET' && url.startsWith('/api/gemini/quota')) {
+        const stored = getAppSettings();
+        const doLivePing = url.includes('live=1') || url.includes('live=true');
+        try {
+            return sendJson(res, 200, await getGeminiQuotaStatus(stored, doLivePing));
         } catch (e) {
             return sendJson(res, 400, { ok: false, message: e.message });
         }

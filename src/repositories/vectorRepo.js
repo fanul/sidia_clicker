@@ -3,6 +3,12 @@
  */
 
 const { getDb, isVecLoaded, safeJsonParse } = require('../db/connection');
+const {
+    extractContextEntities,
+    extractParticipantsFromText,
+    extractRegulationsFromText,
+    extractDynamicKeyphrases
+} = require('../services/contextEntityExtractor');
 
 function cosineSimilarity(a, b) {
     if (!a || !b || a.length !== b.length || a.length === 0) return -1;
@@ -171,25 +177,28 @@ function extractMeaningfulTopic(content, sourceType, idx) {
         .replace(/\s+/g, ' ')
         .trim();
     if (!clean) return sourceType === 'disposisi' ? 'Ringkasan Disposisi' : `Bagian Konteks ${idx + 1}`;
+    if (sourceType === 'disposisi') return 'Alur Disposisi Naskah';
+    if (/lampiran\s+[ivx\d]+|daftar\s+peserta/i.test(clean)) return 'Lampiran Daftar Peserta';
 
-    const knownTopics = [
-        [/surat\s+perintah/i, 'Surat Perintah & Dasar'],
-        [/memerintahkan|jadwal|batch\s+\d|zoom\s+meeting/i, 'Jadwal & Instruksi Pelaksanaan'],
-        [/daftar\s+peserta|lampiran/i, 'Lampiran Daftar Peserta'],
-        [/rekomendasi|kap\s+|audit|kaai/i, 'Rekomendasi & Audit'],
-        [/rapat|undangan|menghadiri/i, 'Undangan & Kehadiran'],
-        [/anggaran|biaya|pembayaran|invoice/i, 'Anggaran & Keuangan'],
-        [/ditandatangani\s+secara\s+elektronik|keterangan\s*:/i, 'Ketentuan & Pengesahan'],
-        [/disposisi\s+dari/i, 'Alur Disposisi Naskah']
+    // 1. Dynamic structural heading detection (BAB, SOP, Pedoman, Juknis, Pasal, Perihal)
+    const headingPatterns = [
+        /(BAB\s+[IVX\d]+(?:\s*[:\-–]\s*[A-Za-z\s]{3,28})?)/,
+        /((?:SOP|Standar Operasional Prosedur|Pedoman|Petunjuk Teknis|Juknis)\s+(?:Nomor|No\.?)?\s*[A-Z0-9\/.\-]{3,22})/i,
+        /(Pasal\s+\d+[A-Z]?(?:\s+ayat\s*\(\d+\))?)/i,
+        /(?:Perihal|Tentang)\s*[:\-]\s*([A-Za-z0-9\s,&\-]{6,34})/i
     ];
-    for (const [re, label] of knownTopics) {
-        if (re.test(clean)) return label;
+    for (const re of headingPatterns) {
+        const m = clean.match(re);
+        if (m && m[1]) return m[1].trim().slice(0, 32);
     }
 
-    // Fallback: extract first meaningful phrase (up to 4 words)
+    // 2. Dynamic statistical keyphrase (domain-agnostic for any SOP, rule, contract, or memo)
+    const kws = extractDynamicKeyphrases(clean, 1);
+    if (kws.length > 0 && kws[0].label) return kws[0].label;
+
     const words = clean.replace(/[^a-zA-Z0-9\s\-]/g, ' ').split(/\s+/).filter(w => w.length >= 3);
     if (words.length >= 2) return words.slice(0, 4).join(' ').slice(0, 32);
-    return sourceType === 'disposisi' ? 'Ringkasan Disposisi' : `Konteks Surat ${idx + 1}`;
+    return `Konteks ${idx + 1}`;
 }
 
 function normalizePersonName(raw) {
@@ -245,15 +254,19 @@ function getDocumentVectorGraph(docId) {
     const doc = db.prepare(`
         SELECT id, nomor_naskah, perihal, pengirim, tanggal, menu, status,
                disposisi_json, detail_disposisi_json, feedback_others_json, disposisi_others_json,
-               pdf_path, pdf_pages, llm_reply
+               pdf_path, pdf_pages, pdf_text, llm_reply
         FROM documents WHERE id = ?
     `).get(docId);
     if (!doc) return { nodes: [], edges: [] };
 
     const chunks = db.prepare(`
         SELECT id, chunk_index, source_type, content, embedding_json, embedding_model, embedding_dim
-        FROM document_chunks WHERE doc_id = ? ORDER BY chunk_index ASC LIMIT 12
+        FROM document_chunks WHERE doc_id = ? ORDER BY chunk_index ASC
     `).all(docId);
+    const totalChunks = chunks.length;
+    const embeddedChunksCount = chunks.filter(c => c.embedding_json && c.embedding_dim > 0).length;
+    const allParticipants = extractParticipantsFromText(doc.pdf_text || '');
+    const allRegulations = extractRegulationsFromText(doc.pdf_text || '');
 
     const nodes = [];
     const edges = [];
@@ -275,8 +288,11 @@ function getDocumentVectorGraph(docId) {
             tanggal: doc.tanggal || '-',
             status: doc.status || '-',
             pdf_pages: doc.pdf_pages || 0,
+            cakupan_vector: `${embeddedChunksCount}/${totalChunks} chunk ter-embed`,
             llm_reply: doc.llm_reply || '-',
-            pejabat_terlibat: Array.from(centerPeople.values()).map(p => `${p.name} (${Array.from(p.roles).join(', ')})`)
+            pejabat_terlibat: Array.from(centerPeople.values()).map(p => `${p.name} (${Array.from(p.roles).join(', ')})`),
+            ...(allRegulations.length > 0 ? { dasar_regulasi_dan_pasal: allRegulations.map(r => r.value) } : {}),
+            ...(allParticipants.length > 0 ? { total_peserta_lampiran: `${allParticipants.length} peserta terdeteksi` } : {})
         },
         x: 0, y: 0, z: 0
     });
@@ -314,9 +330,11 @@ function getDocumentVectorGraph(docId) {
         });
     });
 
-    // 3. Meaningful Semantic Context / Topic Nodes (deduplicated by topic label, NEVER "#pdf#3")
+    // 3. Meaningful Semantic Context Nodes + Derived Sub-Context Entity/Reference Nodes
     let centerVec = null;
     const seenTopics = new Map();
+    const entityNodeByKey = new Map(); // entityKey -> { id, node }
+
     chunks.forEach((ch, idx) => {
         const emb = safeJsonParse(ch.embedding_json, null);
         if (!centerVec && Array.isArray(emb) && emb.length > 0) centerVec = emb;
@@ -324,28 +342,47 @@ function getDocumentVectorGraph(docId) {
         const baseTopic = extractMeaningfulTopic(ch.content, ch.source_type, idx);
         const count = (seenTopics.get(baseTopic) || 0) + 1;
         seenTopics.set(baseTopic, count);
-        if (count > 2) return; // keep graph clean, max 2 nodes per topic
+        if (count > 2) return;
         const topicLabel = count === 1 ? baseTopic : `${baseTopic} (${count})`;
 
         const angle = (idx / Math.max(1, chunks.length)) * Math.PI * 2;
         const radius = 130;
+        const cx = Number((Math.cos(angle) * radius + (emb ? (emb[0] || 0) * 55 : 0)).toFixed(1));
+        const cy = Number((-65 + ((idx % 3) - 1) * 24).toFixed(1));
+        const cz = Number((Math.sin(angle) * radius + (emb ? (emb[2] || 0) * 55 : 0)).toFixed(1));
         const cid = `ctx:${ch.id}`;
+
+        const isLampiran = baseTopic === 'Lampiran Daftar Peserta';
+        const chunkParticipants = isLampiran ? extractParticipantsFromText(ch.content) : [];
+        const chunkRegulations = extractRegulationsFromText(ch.content);
+        const derivedEntities = extractContextEntities(ch.content, doc.nomor_naskah || '').slice(0, (isLampiran || chunkRegulations.length > 0) ? 6 : 4);
+
+        const ctxDetails = {
+            jenis: 'Konteks Semantik (Vector Chunk)',
+            topik: topicLabel,
+            status_embedding: emb ? `✓ Ter-embed (${ch.embedding_model}, ${ch.embedding_dim} dimensi)` : '⚠ Belum ter-embed (klik Regenerate Vector)',
+            cakupan_vector_dokumen: `${embeddedChunksCount}/${totalChunks} chunk ter-embed`,
+            sub_faktor_turunan: derivedEntities.map(e => `[${e.category}] ${e.label}`)
+        };
+        if (chunkRegulations.length > 0) {
+            ctxDetails.total_regulasi_dan_pasal = `${allRegulations.length} regulasi/pasal di seluruh dokumen (${chunkRegulations.length} di chunk ini)`;
+            ctxDetails.daftar_regulasi_dan_pasal = chunkRegulations.map(r => `[${r.category}] ${r.value}`);
+        }
+        if (isLampiran && allParticipants.length > 0) {
+            ctxDetails.total_peserta_lampiran = `${allParticipants.length} peserta terdeteksi di seluruh lampiran (${chunkParticipants.length} di chunk ini)`;
+            ctxDetails.daftar_peserta = (chunkParticipants.length > 0 ? chunkParticipants : allParticipants)
+                .slice(0, 40)
+                .map(p => `${p.name} (${p.npk})`);
+        }
+        ctxDetails.isi_konteks = String(ch.content || '').slice(0, 1200);
+
         nodes.push({
             id: cid,
             type: 'context',
             label: topicLabel,
-            subtitle: `${ch.embedding_dim ? ch.embedding_dim + 'd vector' : 'teks'} · ${String(ch.content || '').slice(0, 80)}`,
-            details: {
-                jenis: 'Konteks Semantik (Vector Chunk)',
-                topik: topicLabel,
-                sumber: ch.source_type,
-                embedding_model: ch.embedding_model || '-',
-                embedding_dim: ch.embedding_dim || 0,
-                isi_konteks: String(ch.content || '').slice(0, 1200)
-            },
-            x: Number((Math.cos(angle) * radius + (emb ? (emb[0] || 0) * 60 : 0)).toFixed(1)),
-            y: Number((-75 + ((idx % 3) - 1) * 26).toFixed(1)),
-            z: Number((Math.sin(angle) * radius + (emb ? (emb[2] || 0) * 60 : 0)).toFixed(1))
+            subtitle: `${emb ? `✓ Ter-embed (${ch.embedding_dim}d)` : 'Belum ter-embed'} · ${derivedEntities.length} sub-faktor`,
+            details: ctxDetails,
+            x: cx, y: cy, z: cz
         });
         edges.push({
             from: centerId,
@@ -354,11 +391,55 @@ function getDocumentVectorGraph(docId) {
             kind: 'context',
             edgeLabel: ch.source_type === 'disposisi' ? 'Disposisi' : 'Konteks'
         });
+
+        // Derive Sub-Context / Entity / Referenced-Document nodes radially outward from this Context node
+        derivedEntities.forEach((ent, eIdx) => {
+            if (!entityNodeByKey.has(ent.key) && entityNodeByKey.size < 20) {
+                const subAngle = angle + (eIdx - 1.5) * 0.42;
+                const subRad = 215 + (eIdx % 2) * 25;
+                const eid = `ent:${ent.key}`;
+                const entNode = {
+                    id: eid,
+                    type: 'entity',
+                    entity_key: ent.key,
+                    label: ent.label,
+                    subtitle: `${ent.category} · ${ent.value}`,
+                    details: {
+                        jenis: `Sub-Konteks (${ent.category})`,
+                        entitas: ent.value,
+                        kategori: ent.category,
+                        ...(ent.snippet ? { kutipan_konteks: ent.snippet } : {}),
+                        diturunkan_dari_konteks: [topicLabel],
+                        dokumen_terhubung: [doc.nomor_naskah || doc.perihal || doc.id]
+                    },
+                    x: Number((Math.cos(subAngle) * subRad).toFixed(1)),
+                    y: Number((cy - 38 + (eIdx % 2) * 32).toFixed(1)),
+                    z: Number((Math.sin(subAngle) * subRad).toFixed(1))
+                };
+                entityNodeByKey.set(ent.key, entNode);
+                nodes.push(entNode);
+            } else if (entityNodeByKey.has(ent.key)) {
+                const existingEnt = entityNodeByKey.get(ent.key);
+                if (!existingEnt.details.diturunkan_dari_konteks.includes(topicLabel)) {
+                    existingEnt.details.diturunkan_dari_konteks.push(topicLabel);
+                }
+            }
+
+            if (entityNodeByKey.has(ent.key)) {
+                edges.push({
+                    from: cid,
+                    to: `ent:${ent.key}`,
+                    weight: 0.78,
+                    kind: 'entity',
+                    edgeLabel: ent.category === 'Referensi Surat' ? 'menyebut' : 'faktor'
+                });
+            }
+        });
     });
 
-    // 4. Related Correspondence Documents (connected by BOTH Vector Cosine Similarity AND Shared People / Threads!)
+    // 4. Related Correspondence Documents (connected by Vector Similarity, Shared People, Shared Sub-Context Entities & Referenced Letters!)
     const otherDocs = db.prepare(`
-        SELECT d.id, d.nomor_naskah, d.perihal, d.pengirim, d.tanggal, d.menu, d.status, d.pdf_path,
+        SELECT d.id, d.nomor_naskah, d.perihal, d.pengirim, d.tanggal, d.menu, d.status, d.pdf_path, d.pdf_text,
                d.disposisi_json, d.detail_disposisi_json, d.feedback_others_json, d.disposisi_others_json, d.llm_reply,
                (SELECT c.embedding_json FROM document_chunks c WHERE c.doc_id = d.id AND c.embedding_json IS NOT NULL LIMIT 1) as emb_json
         FROM documents d
@@ -390,9 +471,24 @@ function getDocumentVectorGraph(docId) {
         for (const [k, p] of oPeople.entries()) {
             if (centerPeople.has(k)) sharedPeople.push({ key: k, name: p.name });
         }
+
+        // Cross-match shared Sub-Context Entities / Referenced Document Numbers
+        const otherEntities = extractContextEntities(`${od.nomor_naskah || ''} ${od.perihal || ''} ${String(od.pdf_text || '').slice(0, 4000)}`, '');
+        const sharedEntities = [];
+        for (const oe of otherEntities) {
+            if (entityNodeByKey.has(oe.key)) sharedEntities.push(oe);
+        }
+        // Direct match if center doc explicitly referenced od.nomor_naskah
+        if (od.nomor_naskah) {
+            const directRefKey = `ref:${od.nomor_naskah.replace(/\s+/g, '').toLowerCase()}`;
+            if (entityNodeByKey.has(directRefKey) && !sharedEntities.some(e => e.key === directRefKey)) {
+                sharedEntities.push({ key: directRefKey, label: `Surat ${od.nomor_naskah}`, category: 'Referensi Surat' });
+            }
+        }
+
         const sameThread = threadPeers.has(od.id);
-        const combinedScore = Number(Math.min(1, sim + (sharedPeople.length * 0.15) + (sameThread ? 0.2 : 0)).toFixed(3));
-        related.push({ ...od, sim: Number(sim.toFixed(3)), sharedPeople, sameThread, combinedScore });
+        const combinedScore = Number(Math.min(1, sim + (sharedPeople.length * 0.14) + (sharedEntities.length * 0.16) + (sameThread ? 0.2 : 0)).toFixed(3));
+        related.push({ ...od, sim: Number(sim.toFixed(3)), sharedPeople, sharedEntities, sameThread, combinedScore });
     }
     related.sort((a, b) => b.combinedScore - a.combinedScore);
 
@@ -402,6 +498,7 @@ function getDocumentVectorGraph(docId) {
         const nid = `rel:${od.id}`;
         const reasons = [];
         if (od.sameThread) reasons.push('1 Thread/Balasan');
+        if (od.sharedEntities.length > 0) reasons.push(`${od.sharedEntities.length} Faktor/Ref Sama`);
         if (od.sharedPeople.length > 0) reasons.push(`${od.sharedPeople.length} Pejabat Sama`);
         if (od.sim > 0) reasons.push(`Vector Sim ${od.sim}`);
 
@@ -422,6 +519,7 @@ function getDocumentVectorGraph(docId) {
                 status: od.status || '-',
                 cosine_similarity: od.sim,
                 pejabat_sama: od.sharedPeople.map(p => p.name),
+                faktor_konteks_sama: od.sharedEntities.map(e => e.label),
                 satu_thread_balasan: od.sameThread,
                 alasan_koneksi: reasons.join(', ') || 'Konteks Arsip',
                 balasan_llm: od.llm_reply || '-'
@@ -439,20 +537,28 @@ function getDocumentVectorGraph(docId) {
             edgeLabel: od.sim > 0 ? `sim ${od.sim}` : (od.sameThread ? 'balasan' : 'terkait')
         });
 
-        // Cross-connect shared People nodes directly to this Related Document (true correspondence graph!)
+        // Cross-connect shared People nodes directly to this Related Document
         for (const sp of od.sharedPeople) {
             const pNodeId = personNodeByKey.get(sp.key);
             if (pNodeId) {
-                edges.push({
-                    from: pNodeId,
-                    to: nid,
-                    weight: 0.8,
-                    kind: 'person',
-                    edgeLabel: 'korespondensi'
-                });
+                edges.push({ from: pNodeId, to: nid, weight: 0.8, kind: 'person', edgeLabel: 'korespondensi' });
                 const pNode = nodes.find(n => n.id === pNodeId);
                 if (pNode && pNode.details && Array.isArray(pNode.details.dokumen_terkait)) {
                     pNode.details.dokumen_terkait.push(od.nomor_naskah || od.perihal || od.id);
+                }
+            }
+        }
+
+        // Cross-connect shared Sub-Context Entity / Regulation / Referenced-Letter nodes to this Related Document!
+        for (const se of od.sharedEntities) {
+            const entNode = entityNodeByKey.get(se.key);
+            if (entNode) {
+                edges.push({ from: entNode.id, to: nid, weight: 0.84, kind: 'entity', edgeLabel: 'faktor sama' });
+                if (entNode.details && Array.isArray(entNode.details.dokumen_terhubung)) {
+                    const docTitle = od.nomor_naskah || od.perihal || od.id;
+                    if (!entNode.details.dokumen_terhubung.includes(docTitle)) {
+                        entNode.details.dokumen_terhubung.push(docTitle);
+                    }
                 }
             }
         }

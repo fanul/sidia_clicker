@@ -54,6 +54,67 @@ async function resolveModelMaxTokens(model = '', provider = 'openai_compatible',
     }
 }
 
+const geminiQuotaState = {
+    requests: [], // { ts, model, kind, estTokens, status }
+    lastStatus: null,
+    lastError: null,
+    lastModel: null,
+    lastCheckedAt: null
+};
+
+function getTodayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function loadPersistedGeminiUsage() {
+    try {
+        const { getDb } = require('./src/db/connection');
+        const db = getDb();
+        if (!db) return { rpd: 0, tokensToday: 0, errorsToday: 0 };
+        const rows = db.prepare("SELECT key, value FROM app_settings WHERE key IN ('gemini_usage_date','gemini_rpd','gemini_tokens_today','gemini_errors_today')").all();
+        const map = {};
+        for (const r of rows) map[r.key] = r.value;
+        if (map.gemini_usage_date !== getTodayKey()) return { rpd: 0, tokensToday: 0, errorsToday: 0 };
+        return {
+            rpd: parseInt(map.gemini_rpd || '0', 10) || 0,
+            tokensToday: parseInt(map.gemini_tokens_today || '0', 10) || 0,
+            errorsToday: parseInt(map.gemini_errors_today || '0', 10) || 0
+        };
+    } catch {
+        return { rpd: 0, tokensToday: 0, errorsToday: 0 };
+    }
+}
+
+function savePersistedGeminiUsage(deltaReq, deltaTok, deltaErr) {
+    try {
+        const { getDb } = require('./src/db/connection');
+        const db = getDb();
+        if (!db) return;
+        const cur = loadPersistedGeminiUsage();
+        const upsert = db.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')");
+        upsert.run('gemini_usage_date', getTodayKey());
+        upsert.run('gemini_rpd', String(cur.rpd + deltaReq));
+        upsert.run('gemini_tokens_today', String(cur.tokensToday + deltaTok));
+        upsert.run('gemini_errors_today', String(cur.errorsToday + deltaErr));
+    } catch {}
+}
+
+function recordGeminiUsage(model, kind, estTokens, status, errMsg = null) {
+    const now = Date.now();
+    const tok = Math.max(1, Math.round(estTokens || 1));
+    geminiQuotaState.requests.push({ ts: now, model, kind, estTokens: tok, status });
+    const cutoff = now - 86400 * 1000;
+    if (geminiQuotaState.requests.length > 5000) {
+        geminiQuotaState.requests = geminiQuotaState.requests.filter(r => r.ts >= cutoff);
+    }
+    geminiQuotaState.lastStatus = status;
+    geminiQuotaState.lastError = errMsg || null;
+    geminiQuotaState.lastModel = model;
+    geminiQuotaState.lastCheckedAt = new Date(now).toISOString();
+    savePersistedGeminiUsage(1, tok, status >= 400 ? 1 : 0);
+}
+
 async function createEmbedding(text, settings = {}) {
     const clean = String(text || '').trim();
     if (!clean) return null;
@@ -61,44 +122,73 @@ async function createEmbedding(text, settings = {}) {
     const provider = settings.embedding_provider || settings.llm_provider || 'openai_compatible';
     const apiKey = settings.embedding_api_key || (provider === settings.llm_provider ? (settings.llm_api_key || '') : '');
     const model = settings.embedding_model || (provider === 'gemini' ? 'text-embedding-004' : 'nomic-embed-text');
+    const maxAttempts = 3;
 
-    try {
-        if (provider === 'gemini') {
-            if (!apiKey) return null;
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:embedContent?key=${encodeURIComponent(apiKey)}`;
-            const res = await fetch(url, {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            if (provider === 'gemini') {
+                if (!apiKey) return null;
+                const sliceText = clean.slice(0, 4500);
+                const estTokens = Math.ceil(sliceText.length / 4);
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:embedContent?key=${encodeURIComponent(apiKey)}`;
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        content: { parts: [{ text: sliceText }] }
+                    })
+                });
+                if (res.ok) {
+                    recordGeminiUsage(model, 'embedding', estTokens, res.status, null);
+                    const data = await res.json();
+                    return (data && data.embedding && Array.isArray(data.embedding.values)) ? data.embedding.values : null;
+                }
+                let errTxt = `HTTP ${res.status}`;
+                try {
+                    const ed = await res.json();
+                    if (ed && ed.error && ed.error.message) errTxt = ed.error.message;
+                } catch {}
+                recordGeminiUsage(model, 'embedding', estTokens, res.status, errTxt);
+                if ((res.status === 429 || res.status >= 500) && attempt < maxAttempts) {
+                    await new Promise(r => setTimeout(r, 800 * attempt));
+                    continue;
+                }
+                return null;
+            }
+
+            // OpenAI-compatible /embeddings
+            const baseUrl = normalizeBaseUrl(settings.embedding_base_url || settings.llm_base_url);
+            const headers = { 'Content-Type': 'application/json' };
+            if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+
+            const res = await fetch(`${baseUrl}/embeddings`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers,
                 body: JSON.stringify({
-                    content: { parts: [{ text: clean.slice(0, 6000) }] }
+                    model,
+                    input: clean.slice(0, 4500)
                 })
             });
-            if (!res.ok) return null;
-            const data = await res.json();
-            return (data && data.embedding && Array.isArray(data.embedding.values)) ? data.embedding.values : null;
+            if (res.ok) {
+                const data = await res.json();
+                return (data && data.data && data.data[0] && Array.isArray(data.data[0].embedding))
+                    ? data.data[0].embedding
+                    : null;
+            }
+            if ((res.status === 429 || res.status >= 500) && attempt < maxAttempts) {
+                await new Promise(r => setTimeout(r, 800 * attempt));
+                continue;
+            }
+            return null;
+        } catch {
+            if (attempt < maxAttempts) {
+                await new Promise(r => setTimeout(r, 800 * attempt));
+                continue;
+            }
+            return null;
         }
-
-        // OpenAI-compatible /embeddings
-        const baseUrl = normalizeBaseUrl(settings.embedding_base_url || settings.llm_base_url);
-        const headers = { 'Content-Type': 'application/json' };
-        if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-
-        const res = await fetch(`${baseUrl}/embeddings`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-                model,
-                input: clean.slice(0, 6000)
-            })
-        });
-        if (!res.ok) return null;
-        const data = await res.json();
-        return (data && data.data && data.data[0] && Array.isArray(data.data[0].embedding))
-            ? data.data[0].embedding
-            : null;
-    } catch {
-        return null;
     }
+    return null;
 }
 
 async function embedChunks(chunks = [], settings = {}) {
@@ -440,6 +530,110 @@ async function fetchAvailableModels({ provider = 'openai_compatible', baseUrl = 
     return { ok: true, models, recommended: models[0]?.id || '' };
 }
 
+async function getGeminiQuotaStatus(settings = {}, doLivePing = false) {
+    const useEmbedGemini = settings.embedding_provider === 'gemini';
+    const useLlmGemini = settings.llm_provider === 'gemini';
+    const apiKey = (useEmbedGemini ? settings.embedding_api_key : '')
+        || (useLlmGemini ? settings.llm_api_key : '')
+        || settings.embedding_api_key
+        || '';
+    const model = useEmbedGemini
+        ? (settings.embedding_model || 'gemini-embedding-001')
+        : (settings.llm_model || 'gemini-2.5-flash');
+
+    const now = Date.now();
+    const oneMinAgo = now - 60 * 1000;
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+
+    const recent1m = geminiQuotaState.requests.filter(r => r.ts >= oneMinAgo);
+    const persisted = loadPersistedGeminiUsage();
+    const memToday = geminiQuotaState.requests.filter(r => r.ts >= todayStart.getTime());
+    const tpm = recent1m.reduce((s, r) => s + (r.estTokens || 0), 0);
+    const rpd = Math.max(persisted.rpd, memToday.length);
+    const tokensToday = Math.max(persisted.tokensToday, memToday.reduce((s, r) => s + (r.estTokens || 0), 0));
+    const errorsToday = Math.max(persisted.errorsToday, memToday.filter(r => r.status >= 400).length);
+
+    let inputTokenLimit = null;
+    let outputTokenLimit = null;
+    let liveStatus = geminiQuotaState.lastStatus;
+    let liveError = geminiQuotaState.lastError;
+    let latencyMs = null;
+
+    if (doLivePing && apiKey) {
+        const t0 = Date.now();
+        try {
+            // 1. Fetch model metadata limits from Google API
+            const metaRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}?key=${encodeURIComponent(apiKey)}`);
+            if (metaRes.ok) {
+                const meta = await metaRes.json();
+                inputTokenLimit = meta.inputTokenLimit || null;
+                outputTokenLimit = meta.outputTokenLimit || null;
+            }
+            // 2. Live quota probe via minimal embedContent (if embedding model)
+            if (useEmbedGemini || /embed/i.test(model)) {
+                const pingRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:embedContent?key=${encodeURIComponent(apiKey)}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ content: { parts: [{ text: 'quota check' }] } })
+                });
+                latencyMs = Date.now() - t0;
+                liveStatus = pingRes.status;
+                if (pingRes.ok) {
+                    liveError = null;
+                    recordGeminiUsage(model, 'embedding', 2, pingRes.status, null);
+                } else {
+                    const ed = await pingRes.json().catch(() => ({}));
+                    liveError = (ed && ed.error && ed.error.message) || `HTTP ${pingRes.status}`;
+                    recordGeminiUsage(model, 'embedding', 2, pingRes.status, liveError);
+                }
+            } else {
+                latencyMs = Date.now() - t0;
+                liveStatus = metaRes.status;
+                if (!metaRes.ok) {
+                    const ed = await metaRes.json().catch(() => ({}));
+                    liveError = (ed && ed.error && ed.error.message) || `HTTP ${metaRes.status}`;
+                }
+            }
+        } catch (err) {
+            liveError = err.message;
+        }
+    }
+
+    const isEmbedModel = /embed/i.test(model);
+    const refLimits = isEmbedModel
+        ? { freeRpm: 100, freeRpd: 1000, freeTpm: 30000, paidRpm: 3000 }
+        : { freeRpm: 15, freeRpd: 1500, freeTpm: 250000, paidRpm: 1000 };
+
+    let state = 'unconfigured';
+    if (apiKey) {
+        if (liveStatus === 429) state = 'rate_limited';
+        else if (liveStatus && liveStatus >= 400) state = 'error';
+        else state = 'ok';
+    }
+
+    return {
+        ok: true,
+        configured: !!apiKey,
+        state,
+        model,
+        providerActive: useEmbedGemini || useLlmGemini,
+        rpm: recent1m.length,
+        tpm,
+        rpd,
+        tokensToday,
+        errorsToday,
+        inputTokenLimit,
+        outputTokenLimit,
+        refLimits,
+        lastStatus: liveStatus,
+        lastError: liveError,
+        latencyMs,
+        lastCheckedAt: geminiQuotaState.lastCheckedAt,
+        dashboardUrl: 'https://aistudio.google.com/usage'
+    };
+}
+
 module.exports = {
     resolveModelMaxTokens,
     createEmbedding,
@@ -449,5 +643,6 @@ module.exports = {
     generateContextualFeedback,
     testLlmConnection,
     testEmbeddingConnection,
-    fetchAvailableModels
+    fetchAvailableModels,
+    getGeminiQuotaStatus
 };

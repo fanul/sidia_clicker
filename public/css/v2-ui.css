@@ -746,3 +746,44 @@ textarea::placeholder {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Interactive 3D Legend Toggle Pills, Custom Color Swatches & Clickable PDF/Vector Cell */
+.v3d-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  cursor: pointer;
+  user-select: none;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+.v3d-leg-item:hover { border-color: #38bdf8; }
+.v3d-leg-item.off { opacity: 0.42; text-decoration: line-through; }
+.v3d-color-pick {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.exp-3d-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 3px 5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.exp-3d-btn:hover {
+  background: var(--v2-surface-hover);
+  border-color: var(--v2-accent);
+}

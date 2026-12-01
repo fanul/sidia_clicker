@@ -217,7 +217,10 @@
           <div class="v2-card-sub" style="margin-top:14px;">
             <div class="v2-sub-header">
               <strong>🧬 Konfigurasi Embedding Model (Vector DB sqlite-vec &amp; Korelasi Memo)</strong>
-              <button type="button" id="btn-test-embedding" class="btn-sm btn-sm-primary">🔌 Test Embedding</button>
+              <div class="acc-btns">
+                <button type="button" id="btn-check-gemini-quota" class="btn-sm btn-sm-ghost" title="Cek status & pemakaian quota Gemini API">📊 Cek Quota Gemini</button>
+                <button type="button" id="btn-test-embedding" class="btn-sm btn-sm-primary">🔌 Test Embedding</button>
+              </div>
             </div>
             <div class="form-grid">
               <div class="form-group">
@@ -251,6 +254,7 @@
               </div>
             </div>
             <div id="embed-test-msg" class="v2-inline-msg" style="margin-top:6px;"></div>
+            <div id="gemini-quota-box" class="v2-quota-strip" style="margin-top:8px; display:none;"></div>
           </div>
 
           <div class="form-footer" style="margin-top:14px;">
@@ -308,6 +312,10 @@
           <div class="v2-kpi"><span>Full PDF Tersimpan</span><strong id="kpi-pdfs">0</strong></div>
           <div class="v2-kpi"><span>Vector Chunks</span><strong id="kpi-chunks">0</strong></div>
           <div class="v2-kpi"><span>Balasan LLM</span><strong id="kpi-llm">0</strong></div>
+          <div class="v2-kpi" id="kpi-gemini-card" style="cursor:pointer;" title="Klik untuk cek live quota Google Gemini API">
+            <span>Quota Gemini (RPD)</span>
+            <strong id="kpi-gemini-quota" style="font-size:15px;">⏳ Cek...</strong>
+          </div>
         </div>
 
         <div class="v2-search-bar">
@@ -322,7 +330,10 @@
             <button type="button" id="btn-exp-bulk-delete" class="btn-sm btn-danger-sm" disabled>🗑 Hapus Terpilih (0)</button>
             <span id="exp-msg" class="v2-inline-msg"></span>
           </div>
-          <button type="button" id="btn-exp-refresh" class="btn-sm btn-sm-ghost">🔄 Refresh</button>
+          <div class="acc-btns">
+            <button type="button" id="btn-exp-reembed" class="btn-sm btn-sm-primary" title="Regenerate vector embedding untuk dokumen terpilih (atau semua jika tidak ada yang dicentang)">🧬 Regenerate Vector</button>
+            <button type="button" id="btn-exp-refresh" class="btn-sm btn-sm-ghost">🔄 Refresh</button>
+          </div>
         </div>
 
         <div class="v2-table-wrap">
@@ -364,11 +375,27 @@
         <div class="v2-3d-pane">
           <div class="v2-3d-bar">
             <span>🌌 <strong>3D Vector Connection</strong> <small id="v3d-meta">(Drag untuk putar • Scroll untuk zoom)</small></span>
-            <div class="v2-3d-legend">
-              <span><i style="background:#f59e0b;"></i>Dokumen</span>
-              <span><i style="background:#a855f7;"></i>Pejabat</span>
-              <span><i style="background:#38bdf8;"></i>Konteks</span>
-              <span><i style="background:#10b981;"></i>Korespondensi</span>
+            <div class="v2-3d-legend" id="v3d-legend">
+              <div class="v3d-leg-item active" data-v3d-type="center" title="Klik untuk ON/OFF layer Dokumen">
+                <input type="color" class="v3d-color-pick" data-v3d-color="center" value="#f59e0b" title="Ubah warna Dokumen">
+                <span>Dokumen</span>
+              </div>
+              <div class="v3d-leg-item active" data-v3d-type="person" title="Klik untuk ON/OFF layer Pejabat">
+                <input type="color" class="v3d-color-pick" data-v3d-color="person" value="#a855f7" title="Ubah warna Pejabat">
+                <span>Pejabat</span>
+              </div>
+              <div class="v3d-leg-item active" data-v3d-type="context" title="Klik untuk ON/OFF layer Konteks">
+                <input type="color" class="v3d-color-pick" data-v3d-color="context" value="#38bdf8" title="Ubah warna Konteks">
+                <span>Konteks</span>
+              </div>
+              <div class="v3d-leg-item active" data-v3d-type="entity" title="Klik untuk ON/OFF layer Sub-Konteks & Referensi">
+                <input type="color" class="v3d-color-pick" data-v3d-color="entity" value="#f43f5e" title="Ubah warna Sub-Konteks">
+                <span>Sub-Konteks</span>
+              </div>
+              <div class="v3d-leg-item active" data-v3d-type="related_doc" title="Klik untuk ON/OFF layer Korespondensi">
+                <input type="color" class="v3d-color-pick" data-v3d-color="related_doc" value="#10b981" title="Ubah warna Korespondensi">
+                <span>Korespondensi</span>
+              </div>
             </div>
           </div>
           <div class="v2-3d-canvas-wrap">

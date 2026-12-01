@@ -7,12 +7,21 @@
 window.VectorGraph3D = (function () {
   'use strict';
 
-  const NODE_COLORS = {
+  const DEFAULT_COLORS = {
     center: '#f59e0b',
     person: '#a855f7',
     context: '#38bdf8',
+    entity: '#f43f5e',
     related_doc: '#10b981'
   };
+
+  function hexToRgba(hex, alpha) {
+    const h = String(hex || '#38bdf8').replace('#', '');
+    const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
+    const n = parseInt(full, 16);
+    if (Number.isNaN(n)) return `rgba(56,189,248,${alpha})`;
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+  }
 
   class VectorGraph3D {
     constructor(canvasId, tooltipId, onNodeClick = null) {
@@ -22,6 +31,8 @@ window.VectorGraph3D = (function () {
       this.ctx = this.canvas ? this.canvas.getContext('2d') : null;
       this.nodes = [];
       this.edges = [];
+      this.visibleTypes = new Set(['center', 'person', 'context', 'entity', 'related_doc']);
+      this.colors = this._loadColors();
       this.rotX = 0.35;
       this.rotY = 0.55;
       this.zoom = 1.0;
@@ -78,6 +89,31 @@ window.VectorGraph3D = (function () {
         e.preventDefault();
         this.zoom = Math.max(0.55, Math.min(2.2, this.zoom - e.deltaY * 0.001));
       }, { passive: false });
+    }
+
+    _loadColors() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('sidia_v3d_colors') || '{}');
+        return { ...DEFAULT_COLORS, ...saved };
+      } catch {
+        return { ...DEFAULT_COLORS };
+      }
+    }
+
+    getColors() {
+      return { ...this.colors };
+    }
+
+    setTypeColor(type, hex) {
+      if (!type || !hex) return;
+      this.colors[type] = hex;
+      try { localStorage.setItem('sidia_v3d_colors', JSON.stringify(this.colors)); } catch {}
+    }
+
+    toggleType(type) {
+      if (this.visibleTypes.has(type)) this.visibleTypes.delete(type);
+      else this.visibleTypes.add(type);
+      return this.visibleTypes.has(type);
     }
 
     resetCamera() {
@@ -155,14 +191,15 @@ window.VectorGraph3D = (function () {
         ctx.stroke();
       }
 
+      const visibleNodes = this.nodes.filter(n => this.visibleTypes.has(n.type));
       const projMap = new Map();
-      this.projected = this.nodes.map(n => {
+      this.projected = visibleNodes.map(n => {
         const p = this._project(n, w, h);
         projMap.set(n.id, p);
         return p;
       });
 
-      // Draw typed correspondence & semantic edges
+      // Draw typed correspondence & semantic edges (only when both endpoints are visible)
       for (let i = 0; i < this.edges.length; i++) {
         const e = this.edges[i];
         const a = projMap.get(e.from);
@@ -171,28 +208,28 @@ window.VectorGraph3D = (function () {
 
         const isPerson = e.kind === 'person';
         const isSim = e.kind === 'similarity';
-        ctx.strokeStyle = isPerson
-          ? 'rgba(192, 132, 252, 0.58)'
-          : (isSim ? `rgba(52, 211, 153, ${0.35 + (e.weight || 0.4) * 0.5})` : 'rgba(56, 189, 248, 0.42)');
-        ctx.lineWidth = isSim ? 1.9 : (isPerson ? 1.5 : 1.15);
+        const isEntity = e.kind === 'entity';
+        const edgeHex = isPerson ? this.colors.person : (isSim ? this.colors.related_doc : (isEntity ? this.colors.entity : this.colors.context));
+        ctx.strokeStyle = hexToRgba(edgeHex, isSim ? (0.38 + (e.weight || 0.4) * 0.5) : (isPerson ? 0.62 : (isEntity ? 0.55 : 0.45)));
+        ctx.lineWidth = isSim ? 1.9 : (isPerson ? 1.5 : (isEntity ? 1.3 : 1.15));
         ctx.beginPath();
         ctx.moveTo(a.sx, a.sy);
         ctx.lineTo(b.sx, b.sy);
         ctx.stroke();
 
         // Flowing pulse particle
-        const u = (this.t * (isPerson ? 0.5 : 0.42) + i * 0.19) % 1;
+        const u = (this.t * (isPerson ? 0.5 : (isEntity ? 0.46 : 0.42)) + i * 0.19) % 1;
         const px = a.sx + (b.sx - a.sx) * u;
         const py = a.sy + (b.sy - a.sy) * u;
-        ctx.fillStyle = isPerson ? '#e879f9' : (isSim ? '#6ee7b7' : '#7dd3fc');
+        ctx.fillStyle = edgeHex;
         ctx.beginPath();
-        ctx.arc(px, py, 2.3, 0, Math.PI * 2);
+        ctx.arc(px, py, isEntity ? 2.0 : 2.3, 0, Math.PI * 2);
         ctx.fill();
 
-        if (e.edgeLabel && (isSim || isPerson)) {
+        if (e.edgeLabel && (isSim || isPerson || isEntity)) {
           const mx = (a.sx + b.sx) / 2, my = (a.sy + b.sy) / 2;
           ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
-          ctx.fillStyle = isPerson ? '#d8b4fe' : '#6ee7b7';
+          ctx.fillStyle = edgeHex;
           ctx.fillText(String(e.edgeLabel).slice(0, 18), mx + 4, my - 3);
         }
       }
@@ -202,9 +239,9 @@ window.VectorGraph3D = (function () {
 
       for (const p of sorted) {
         const n = p.node;
-        const baseR = n.type === 'center' ? 15 : (n.type === 'related_doc' ? 11 : (n.type === 'person' ? 9.5 : 8));
+        const baseR = n.type === 'center' ? 15 : (n.type === 'related_doc' ? 11 : (n.type === 'person' ? 9.5 : (n.type === 'entity' ? 6.5 : 8)));
         const r = Math.max(4, baseR * p.scale);
-        const color = NODE_COLORS[n.type] || '#38bdf8';
+        const color = this.colors[n.type] || '#38bdf8';
 
         if (Math.hypot(this.mouseX - p.sx, this.mouseY - p.sy) <= r + 8) {
           hovered = p;

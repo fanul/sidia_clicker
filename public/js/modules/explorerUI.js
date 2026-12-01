@@ -71,7 +71,12 @@ window.SidiaExplorerUI = (function () {
           <td>${nomorHtml}<div class="t-sub">${escHtml((d.perihal || d.menu || '-').slice(0, 60))}</div></td>
           <td><div class="t-bold">${escHtml(disp.dari || d.pengirim || '-')} → ${escHtml(disp.kepada || '-')}</div><div class="t-sub">${escHtml((disp.pesan || '').slice(0, 50))}</div></td>
           <td>Detail: <b>${d.detail_disposisi_count}</b> • FB: <b>${d.feedback_others_count}</b> • Lain: <b>${d.disposisi_others_count}</b></td>
-          <td>${d.has_pdf ? `<span class="acc-pill ok">PDF ${d.pdf_pages}p (${escHtml(d.pdf_extractor)})</span>` : '<span class="acc-pill">No PDF</span>'} <span class="t-sub">${d.chunk_count}c / ${d.vector_count}v</span></td>
+          <td>
+            <button type="button" class="exp-3d-btn" data-doc-id="${escHtml(d.id)}" title="Klik untuk langsung buka 3D Vector Connection View">
+              ${d.has_pdf ? `<span class="acc-pill ok">PDF ${d.pdf_pages}p</span>` : '<span class="acc-pill">No PDF</span>'}
+              <span class="acc-pill" style="background:var(--v2-accent-soft);color:var(--v2-accent-text);">🌌 ${d.chunk_count}c / ${d.vector_count}v</span>
+            </button>
+          </td>
           <td><div class="t-sub">${d.llm_reply ? escHtml(d.llm_reply.slice(0, 65)) : '-'}</div></td>
           <td>
             <div class="acc-btns">
@@ -82,7 +87,30 @@ window.SidiaExplorerUI = (function () {
         </tr>`;
       }).join('');
       syncSelectionUI();
+      refreshGeminiQuotaKpi(false);
     } catch {}
+  }
+
+  async function refreshGeminiQuotaKpi(live = false) {
+    const el = $('kpi-gemini-quota');
+    if (!el) return;
+    if (live) el.textContent = '⏳ Ping...';
+    try {
+      const q = await apiJson(`/api/gemini/quota${live ? '?live=1' : ''}`);
+      if (!q.ok || !q.configured) {
+        el.textContent = '⚪ Belum Diset';
+        return;
+      }
+      const refRpd = (q.refLimits && q.refLimits.freeRpd) || 1000;
+      const icon = q.state === 'rate_limited' ? '🔴' : (q.state === 'error' ? '⚠' : '🟢');
+      el.textContent = `${icon} ${q.rpd}/${refRpd}`;
+      const card = $('kpi-gemini-card');
+      if (card) {
+        card.title = `${q.model} • RPM: ${q.rpm}/${q.refLimits?.freeRpm || 100} • RPD: ${q.rpd}/${refRpd} • Est. Token Hari Ini: ${(q.tokensToday || 0).toLocaleString()} • Klik untuk ping live`;
+      }
+    } catch {
+      el.textContent = '⚠ Error';
+    }
   }
 
   async function confirmAndDelete(ids) {
@@ -194,7 +222,14 @@ window.SidiaExplorerUI = (function () {
     }, null, 2);
 
     if (window.VectorGraph3D) {
-      if (!vectorGraph3D) vectorGraph3D = new window.VectorGraph3D('vector-3d-canvas', 'vector-3d-tooltip', openNodePopup);
+      if (!vectorGraph3D) {
+        vectorGraph3D = new window.VectorGraph3D('vector-3d-canvas', 'vector-3d-tooltip', openNodePopup);
+        const savedCols = vectorGraph3D.getColors();
+        document.querySelectorAll('.v3d-color-pick').forEach(inp => {
+          const tp = inp.getAttribute('data-v3d-color');
+          if (savedCols[tp]) inp.value = savedCols[tp];
+        });
+      }
       const g = (graphRes && graphRes.ok) ? graphRes.graph : { nodes: [], edges: [] };
       if ($('v3d-meta')) {
         $('v3d-meta').textContent = `(${g.nodes.length} node • ${g.edges.length} koneksi • ${g.model || 'vector'} ${g.dim ? g.dim + 'd' : ''} • Klik node untuk detail)`;
@@ -215,6 +250,51 @@ window.SidiaExplorerUI = (function () {
     if ($('exp-select-all')) $('exp-select-all').onchange = (e) => setSelectAll(e.target.checked);
     if ($('exp-select-all-th')) $('exp-select-all-th').onchange = (e) => setSelectAll(e.target.checked);
     if ($('btn-exp-refresh')) $('btn-exp-refresh').onclick = () => refreshFeed();
+    if ($('kpi-gemini-card')) $('kpi-gemini-card').onclick = () => refreshGeminiQuotaKpi(true);
+    if ($('btn-exp-reembed')) {
+      $('btn-exp-reembed').onclick = async () => {
+        const btn = $('btn-exp-reembed');
+        const ids = Array.from(selectedDocIds);
+        const label = ids.length > 0 ? `${ids.length} dokumen terpilih` : 'semua dokumen';
+        btn.disabled = true;
+        btn.textContent = '⏳ Embedding...';
+        if ($('exp-msg')) $('exp-msg').textContent = `⏳ Regenerating vector embedding untuk ${label}...`;
+        try {
+          const res = await apiJson('/api/documents/reembed', 'POST', { ids });
+          if (res.ok) {
+            if ($('exp-msg')) $('exp-msg').textContent = `✓ Selesai! ${res.processedDocs} dokumen (${res.totalEmbedded} chunks) di-embed ulang (${res.model})`;
+            refreshFeed();
+            if (window.SidiaThreadsUI) window.SidiaThreadsUI.loadThreads();
+          } else if ($('exp-msg')) {
+            $('exp-msg').textContent = `✗ Gagal: ${res.message || 'error'}`;
+          }
+        } catch (err) {
+          if ($('exp-msg')) $('exp-msg').textContent = `✗ Error: ${err.message}`;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '🧬 Regenerate Vector';
+        }
+      };
+    }
+
+    // Interactive 3D Legend ON/OFF toggle + Custom Color Pickers
+    const legendEl = $('v3d-legend');
+    if (legendEl) {
+      legendEl.addEventListener('click', (e) => {
+        if (e.target.classList.contains('v3d-color-pick')) return;
+        const item = e.target.closest('.v3d-leg-item');
+        if (!item || !vectorGraph3D) return;
+        const tp = item.getAttribute('data-v3d-type');
+        const isOn = vectorGraph3D.toggleType(tp);
+        item.classList.toggle('active', isOn);
+        item.classList.toggle('off', !isOn);
+      });
+      legendEl.addEventListener('input', (e) => {
+        const picker = e.target.closest('.v3d-color-pick');
+        if (!picker || !vectorGraph3D) return;
+        vectorGraph3D.setTypeColor(picker.getAttribute('data-v3d-color'), picker.value);
+      });
+    }
     if ($('btn-exp-bulk-delete')) {
       $('btn-exp-bulk-delete').onclick = () => confirmAndDelete(Array.from(selectedDocIds));
     }
@@ -260,6 +340,11 @@ window.SidiaExplorerUI = (function () {
         const delBtn = e.target.closest('.btn-delete-doc');
         if (delBtn) {
           confirmAndDelete([delBtn.getAttribute('data-doc-id')]);
+          return;
+        }
+        const btn3d = e.target.closest('.exp-3d-btn');
+        if (btn3d) {
+          await openDocumentDetail(btn3d.getAttribute('data-doc-id'));
           return;
         }
         const btn = e.target.closest('.btn-inspect-doc');

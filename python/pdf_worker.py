@@ -27,7 +27,44 @@ def normalize_whitespace(text: str) -> str:
     return text.strip()
 
 
-def chunk_text(text: str, chunk_size: int = 900, overlap: int = 150) -> list:
+def _split_long_paragraph(para: str, chunk_size: int, overlap: int) -> list:
+    """Split a long paragraph (e.g. participant table) by lines first so names are never cut mid-row."""
+    lines = [ln.strip() for ln in para.split("\n") if ln.strip()]
+    if len(lines) > 1:
+        parts = []
+        buf = ""
+        for ln in lines:
+            if len(buf) + len(ln) + 1 <= chunk_size:
+                buf = f"{buf}\n{ln}" if buf else ln
+            else:
+                if buf:
+                    parts.append(buf)
+                # If a single line is still > chunk_size, slice it safely
+                if len(ln) > chunk_size:
+                    step = max(100, chunk_size - overlap)
+                    for s in range(0, len(ln), step):
+                        seg = ln[s : s + chunk_size].strip()
+                        if seg:
+                            parts.append(seg)
+                    buf = ""
+                else:
+                    buf = ln
+        if buf:
+            parts.append(buf)
+        return parts
+
+    parts = []
+    step = max(100, chunk_size - overlap)
+    start = 0
+    while start < len(para):
+        part = para[start : start + chunk_size].strip()
+        if part:
+            parts.append(part)
+        start += step
+    return parts
+
+
+def chunk_text(text: str, chunk_size: int = 1200, overlap: int = 150) -> list:
     clean = normalize_whitespace(text)
     if not clean:
         return []
@@ -37,23 +74,26 @@ def chunk_text(text: str, chunk_size: int = 900, overlap: int = 150) -> list:
     current = ""
 
     for para in paragraphs:
+        if len(para) > chunk_size:
+            if current.strip():
+                chunks.append(current.strip())
+                current = ""
+            chunks.extend(_split_long_paragraph(para, chunk_size, overlap))
+            continue
+
         if len(current) + len(para) + 2 <= chunk_size:
             current = f"{current}\n\n{para}" if current else para
         else:
-            if current:
-                chunks.append(current)
+            if current.strip():
+                chunks.append(current.strip())
                 tail = current[-overlap:] if overlap > 0 and len(current) > overlap else ""
-                current = f"{tail}\n\n{para}".strip() if tail else para
+                candidate = f"{tail}\n\n{para}".strip() if tail else para
+                if len(candidate) <= chunk_size:
+                    current = candidate
+                else:
+                    current = para
             else:
-                # Single long paragraph: slice with overlap
-                start = 0
-                step = max(100, chunk_size - overlap)
-                while start < len(para):
-                    part = para[start : start + chunk_size].strip()
-                    if part:
-                        chunks.append(part)
-                    start += step
-                current = ""
+                current = para
 
     if current.strip():
         chunks.append(current.strip())

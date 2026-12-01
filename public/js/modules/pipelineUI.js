@@ -76,7 +76,47 @@ window.SidiaPipelineUI = (function () {
       syncBaseUrlVisibility();
       if (s.hasApiKey) fetchAndPopulateModels('chat', false);
       if (s.hasEmbeddingApiKey) fetchAndPopulateModels('embedding', false);
+      if (s.embedding_provider === 'gemini' || s.llm_provider === 'gemini') {
+        loadGeminiQuota(false);
+      }
     } catch {}
+  }
+
+  async function loadGeminiQuota(livePing = false) {
+    const box = $('gemini-quota-box');
+    if (!box) return;
+    box.style.display = 'block';
+    if (livePing) box.innerHTML = '⏳ Mengecek status kuota live Google Gemini API...';
+    try {
+      const q = await apiJson(`/api/gemini/quota${livePing ? '?live=1' : ''}`);
+      if (!q.ok) {
+        box.innerHTML = `⚠ Gagal membaca quota Gemini: ${escHtml(q.message || '-')}`;
+        return;
+      }
+      const badge = !q.configured
+        ? '<span class="v2-badge-sm" style="background:rgba(148,163,184,0.2);color:#94a3b8;">⚪ API Key Belum Diset</span>'
+        : (q.state === 'rate_limited'
+          ? '<span class="v2-badge-sm" style="background:rgba(239,68,68,0.18);color:#ef4444;">🔴 Rate Limited (429)</span>'
+          : (q.state === 'error'
+            ? `<span class="v2-badge-sm" style="background:rgba(245,158,11,0.18);color:#f59e0b;">⚠ Error (${escHtml(String(q.lastStatus || ''))})</span>`
+            : `<span class="v2-badge-sm" style="background:rgba(16,185,129,0.18);color:#10b981;">🟢 Kuota Tersedia${q.latencyMs ? ' · ' + q.latencyMs + 'ms' : ''}</span>`));
+      const ref = q.refLimits || {};
+      const limitTxt = q.inputTokenLimit ? ` • Input Max: ${q.inputTokenLimit.toLocaleString()} tok` : '';
+      const errHtml = q.lastError ? `<div style="margin-top:4px;color:#ef4444;font-size:11.5px;">⚠ ${escHtml(q.lastError)}</div>` : '';
+      box.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;border:1px solid var(--v2-border);background:var(--v2-surface-2);font-size:12px;">
+          <div>
+            ${badge}
+            <strong style="margin-left:6px;">${escHtml(q.model || 'gemini')}</strong>
+            <span style="opacity:0.8;margin-left:6px;">RPM: <b>${q.rpm}</b>/${ref.freeRpm || 100} • RPD: <b>${q.rpd}</b>/${ref.freeRpd || 1000} • Est. Token Hari Ini: <b>${(q.tokensToday || 0).toLocaleString()}</b>${limitTxt}</span>
+          </div>
+          <a href="${escHtml(q.dashboardUrl || 'https://aistudio.google.com/usage')}" target="_blank" rel="noopener" style="font-weight:600;color:var(--v2-accent);text-decoration:none;">↗ AI Studio Usage</a>
+        </div>
+        ${errHtml}
+      `;
+    } catch (err) {
+      box.innerHTML = `⚠ Gagal cek quota Gemini: ${escHtml(err.message)}`;
+    }
   }
 
   function init() {
@@ -154,6 +194,10 @@ window.SidiaPipelineUI = (function () {
       };
     }
 
+    if ($('btn-check-gemini-quota')) {
+      $('btn-check-gemini-quota').onclick = () => loadGeminiQuota(true);
+    }
+
     if ($('btn-test-embedding')) {
       $('btn-test-embedding').onclick = async () => {
         const msg = $('embed-test-msg');
@@ -169,6 +213,7 @@ window.SidiaPipelineUI = (function () {
             ? `✓ Embedding aktif (${res.provider}/${res.model} • ${res.embeddingDim} dimensi • ${res.latencyMs}ms)`
             : `✗ Gagal: ${res.message}`;
         }
+        if ($('embed-provider').value === 'gemini') loadGeminiQuota(false);
       };
     }
 
