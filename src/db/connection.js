@@ -82,6 +82,7 @@ function ensureSchema(db) {
             llm_reply TEXT,
             llm_model TEXT,
             telemetry_json TEXT,
+            graph_json TEXT,
             created_at TEXT DEFAULT (datetime('now')),
             updated_at TEXT DEFAULT (datetime('now'))
         );
@@ -166,6 +167,14 @@ function ensureSchema(db) {
         if (!cols.has(name)) db.exec(`ALTER TABLE documents ADD COLUMN ${name} ${type};`);
     }
     db.exec('CREATE INDEX IF NOT EXISTS idx_documents_account ON documents(account_id);');
+
+    // Idempotent column upgrades for existing databases
+    try {
+        const cols = db.prepare('PRAGMA table_info(documents)').all().map(c => c.name);
+        if (!cols.includes('graph_json')) {
+            db.exec('ALTER TABLE documents ADD COLUMN graph_json TEXT');
+        }
+    } catch {}
 
     if (vecLoaded) {
         try {

@@ -17,6 +17,7 @@ const { getDb, DATA_DIR } = require('../../db/connection');
 const { createEmbedding } = require('../../../llmService');
 const { runPdfWorker } = require('../../../pdfDownloader');
 const { correlateDocumentToThread } = require('../../services/threadCorrelatorService');
+const { extractDocumentKnowledgeGraph, saveDocumentGraph } = require('../../services/graphRagService');
 const { sendJson, readBody } = require('../helpers');
 
 const PDF_ROOT = path.resolve(DATA_DIR, 'pdfs');
@@ -111,6 +112,11 @@ async function handleTelemetryRoutes(req, res, url, pool) {
             try {
                 const primaryEmb = finalChunks.find(c => Array.isArray(c.embedding))?.embedding || null;
                 correlateDocumentToThread(d.id, primaryEmb);
+            } catch {}
+
+            try {
+                const kg = await extractDocumentKnowledgeGraph({ ...d, pdf_text: pdfText }, settings);
+                if (kg) saveDocumentGraph(d.id, kg);
             } catch {}
             processedDocs++;
         }

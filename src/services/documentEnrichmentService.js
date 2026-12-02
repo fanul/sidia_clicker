@@ -17,6 +17,7 @@ const { scrapeDocumentTelemetry, emitTelemetry } = require('../../telemetryScrap
 const { downloadAndExtractFullPdf } = require('../../pdfDownloader');
 const { createEmbedding, embedChunks, generateContextualFeedback } = require('../../llmService');
 const { correlateDocumentToThread } = require('./threadCorrelatorService');
+const { extractDocumentKnowledgeGraph, saveDocumentGraph } = require('./graphRagService');
 
 function buildTelemetryChunks(crawledTelemetry) {
     if (!crawledTelemetry) return [];
@@ -73,6 +74,11 @@ async function enrichDocumentBeforeFeedback(page, currentUrl, docId, targetIndex
     if (enablePdf) {
         try {
             pdfResult = await downloadAndExtractFullPdf(page, effectiveDocId, { ...config, appSettings });
+            if (!pdfResult || !pdfResult.ok) {
+                console.log(chalk.yellow('      ↻ Mencoba ulang download Full PDF (percobaan 2/2)...'));
+                await new Promise(r => setTimeout(r, 2000));
+                pdfResult = await downloadAndExtractFullPdf(page, effectiveDocId, { ...config, appSettings });
+            }
             // Auto-extract Nomor Naskah & Judul/Perihal from PDF text if missing from DOM
             if (pdfResult && pdfResult.ok && pdfResult.pdf_text) {
                 const txt = pdfResult.pdf_text;
@@ -166,6 +172,25 @@ async function enrichDocumentBeforeFeedback(page, currentUrl, docId, targetIndex
             try {
                 const primaryEmb = finalChunks.find(c => Array.isArray(c.embedding))?.embedding || null;
                 correlateDocumentToThread(effectiveDocId, primaryEmb);
+            } catch {}
+
+            // Hybrid LLM GraphRAG: extract causal knowledge graph once and cache in documents.graph_json
+            try {
+                const docForGraph = {
+                    id: effectiveDocId,
+                    nomor_naskah: crawledTelemetry?.nomor_naskah || '',
+                    perihal: crawledTelemetry?.perihal || '',
+                    pengirim: crawledTelemetry?.pengirim || '',
+                    tanggal: crawledTelemetry?.tanggal || '',
+                    disposisi: crawledTelemetry?.disposisi || {},
+                    detail_disposisi: crawledTelemetry?.detail_disposisi || [],
+                    pdf_text: pdfResult?.pdf_text || ''
+                };
+                const kg = await extractDocumentKnowledgeGraph(docForGraph, appSettings);
+                if (kg) {
+                    saveDocumentGraph(effectiveDocId, kg);
+                    console.log(chalk.cyan(`      🧠 [GraphRAG] ${kg.nodes.length} node & ${kg.edges.length} relasi sebab-akibat tersimpan (${kg.model})`));
+                }
             } catch {}
         } catch (err) {
             console.log(chalk.yellow(`      ⚠ [EMBED] Pipeline Vector DB error: ${err.message}`));

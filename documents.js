@@ -644,9 +644,11 @@ async function processMenusWithBadges(page, config) {
  * @param {Page} page
  * @returns {Promise<boolean>}
  */
-async function ensureBackToDocumentList(page) {
+async function ensureBackToDocumentList(page, fallbackMenuUrl = null) {
     for (let attempt = 1; attempt <= 3; attempt++) {
         const state = await page.evaluate(() => {
+            const url = window.location.href || '';
+            const isDetailUrl = /[?&]obj=/.test(url) || /\/inbox\/[A-Za-z0-9_-]+/.test(url);
             const btns = Array.from(document.querySelectorAll('button, .v-btn, [type="button"]'));
             const hasLihat = btns.some(b => (b.textContent || '').includes('Lihat') && b.offsetParent !== null);
             const kembaliBtn = btns.find(b => {
@@ -654,18 +656,23 @@ async function ensureBackToDocumentList(page) {
                 return (t.includes('KEMBALI') || t.includes('BACK')) && b.offsetParent !== null && !b.disabled;
             });
             return {
-                url: window.location.href,
+                url,
+                isDetailUrl,
                 hasLihat,
                 hasKembali: !!kembaliBtn
             };
         });
 
-        if (state.hasLihat) {
+        // CRITICAL: Only consider ourselves on the list page when URL is NOT a detail URL (/inbox/<id>?obj=...)
+        if (!state.isDetailUrl && state.hasLihat) {
+            return true;
+        }
+        if (!state.isDetailUrl && !state.hasKembali) {
             return true;
         }
 
         if (state.hasKembali) {
-            console.log(chalk.gray(`    → Klik tombol Kembali (percobaan ${attempt})...`));
+            console.log(chalk.gray(`    → Klik tombol Kembali untuk keluar dari detail dokumen (percobaan ${attempt})...`));
             await page.evaluate(() => {
                 const btns = Array.from(document.querySelectorAll('button, .v-btn, [type="button"]'));
                 const kembaliBtn = btns.find(b => {
@@ -675,8 +682,12 @@ async function ensureBackToDocumentList(page) {
                 if (kembaliBtn) kembaliBtn.click();
             });
             await sleep(2500);
+        } else if (fallbackMenuUrl) {
+            console.log(chalk.yellow(`    → Tombol Kembali tidak terdeteksi di detail URL, memuat ulang submenu bersih (${fallbackMenuUrl})...`));
+            await page.goto(fallbackMenuUrl, { waitUntil: 'networkidle2', timeout: 30000 }).catch(() => {});
+            await sleep(2500);
         } else {
-            console.log(chalk.yellow(`    → Tombol Kembali tidak terdeteksi, mencoba browser back (percobaan ${attempt})...`));
+            console.log(chalk.yellow(`    → Tombol Kembali tidak terdeteksi di detail URL, mencoba browser back (percobaan ${attempt})...`));
             try {
                 await page.goBack({ waitUntil: 'domcontentloaded', timeout: 5000 }).catch(() => {});
             } catch (e) {}
@@ -684,13 +695,25 @@ async function ensureBackToDocumentList(page) {
         }
 
         const recheck = await page.evaluate(() => {
+            const url = window.location.href || '';
+            const isDetailUrl = /[?&]obj=/.test(url) || /\/inbox\/[A-Za-z0-9_-]+/.test(url);
             const btns = Array.from(document.querySelectorAll('button, .v-btn, [type="button"]'));
-            return btns.some(b => (b.textContent || '').includes('Lihat') && b.offsetParent !== null);
+            const hasLihat = btns.some(b => (b.textContent || '').includes('Lihat') && b.offsetParent !== null);
+            return { isDetailUrl, hasLihat };
         });
-        if (recheck) {
+        if (!recheck.isDetailUrl) {
             console.log(chalk.green('    ✓ Berhasil kembali ke halaman daftar naskah'));
             return true;
         }
+    }
+
+    // Last-resort fallback: navigate directly back to the filtered submenu URL if still stuck on detail URL
+    if (fallbackMenuUrl) {
+        console.log(chalk.yellow(`    → Masih tertahan di detail URL, memuat ulang daftar submenu: ${fallbackMenuUrl}`));
+        await page.goto(fallbackMenuUrl, { waitUntil: 'networkidle2', timeout: 30000 }).catch(() => {});
+        await sleep(2000);
+        const finalUrl = page.url() || '';
+        return !(/[?&]obj=/.test(finalUrl) || /\/inbox\/[A-Za-z0-9_-]+/.test(finalUrl));
     }
     return false;
 }
@@ -704,6 +727,7 @@ async function processDocumentsFromTable(page, menu, config) {
     let hasDocuments = true;
     let processedCount = 0;
     let docSkipIndex = 0;
+    const skippedRowIndices = new Set();
     let failedAttemptsForCurrentDoc = 0;
     let consecutiveEmptyChecks = 0;
     let consecutiveDetailPageErrors = 0;
@@ -711,47 +735,44 @@ async function processDocumentsFromTable(page, menu, config) {
     const maxDetailPageErrors = 3; // Give up after 3 consecutive detail page errors
     const maxDocumentsToProcess = 100; // Safety limit to prevent infinite loops
 
+    const fallbackMenuUrl = menu && menu.href
+        ? (menu.href.startsWith('http') ? menu.href : `${config.baseUrl || 'https://sidia.bpjsketenagakerjaan.go.id'}${menu.href}`)
+        : null;
+
     while (hasDocuments && consecutiveEmptyChecks < maxEmptyChecks && consecutiveDetailPageErrors < maxDetailPageErrors && processedCount < maxDocumentsToProcess) {
         // After Kembali, we need to click Disposisi tab again to see documents
         console.log(chalk.gray(`    → Preparing to process document ${processedCount + 1}...`));
 
         // Check current URL and page state
         const currentState = await page.evaluate(() => {
+            const url = window.location.href || '';
+            const isDetailUrl = /[?&]obj=/.test(url) || /\/inbox\/[A-Za-z0-9_-]+/.test(url);
             return {
-                url: window.location.href,
+                url,
+                isDetailUrl,
                 hasLihatButtons: Array.from(document.querySelectorAll('button, .v-btn')).some(btn =>
-                    (btn.textContent || '').includes('Lihat')
+                    (btn.textContent || '').includes('Lihat') && btn.offsetParent !== null
                 )
             };
         });
 
         console.log(chalk.gray(`    → Current URL: ${currentState.url}`));
-        console.log(chalk.gray(`    → Has Lihat buttons: ${currentState.hasLihatButtons}`));
+        console.log(chalk.gray(`    → Has Lihat buttons: ${currentState.hasLihatButtons} (isDetailUrl: ${currentState.isDetailUrl})`));
 
-        // Check if we're actually on a document detail URL (/inbox/<id> or ?obj=...) rather than the /inbox?f=... list page
-        if (!currentState.hasLihatButtons) {
-            const isDetail = await page.evaluate(() => {
-                const href = window.location.href || '';
-                const isDetailUrl = /[?&]obj=/.test(href) || /\/inbox\/[A-Za-z0-9_-]+/.test(href);
-                if (!isDetailUrl) return false;
-                const btns = Array.from(document.querySelectorAll('button, .v-btn, [type="button"]'));
-                return btns.some(b => (b.textContent || '').toUpperCase().includes('KEMBALI') && b.offsetParent !== null);
-            });
-
-            if (isDetail) {
-                consecutiveDetailPageErrors++;
-                console.log(chalk.yellow(`    → Terdeteksi masih di halaman detail dokumen (kesalahan ${consecutiveDetailPageErrors}/${maxDetailPageErrors})`));
-                const backOk = await ensureBackToDocumentList(page);
-                if (backOk) {
-                    consecutiveDetailPageErrors = 0;
-                    continue;
-                }
-                if (consecutiveDetailPageErrors >= maxDetailPageErrors) {
-                    console.log(chalk.red('    → Batas maksimal percobaan keluar dari halaman detail tercapai.'));
-                    break;
-                }
+        // CRITICAL: Always exit detail URL FIRST even if underlying inbox table Lihat buttons are still in DOM!
+        if (currentState.isDetailUrl) {
+            consecutiveDetailPageErrors++;
+            console.log(chalk.yellow(`    → Terdeteksi masih di halaman detail dokumen (kesalahan ${consecutiveDetailPageErrors}/${maxDetailPageErrors})`));
+            const backOk = await ensureBackToDocumentList(page, fallbackMenuUrl);
+            if (backOk) {
+                consecutiveDetailPageErrors = 0;
                 continue;
             }
+            if (consecutiveDetailPageErrors >= maxDetailPageErrors) {
+                console.log(chalk.red('    → Batas maksimal percobaan keluar dari halaman detail tercapai.'));
+                break;
+            }
+            continue;
         } else {
             consecutiveDetailPageErrors = 0;
         }
@@ -788,8 +809,20 @@ async function processDocumentsFromTable(page, menu, config) {
             break;
         }
 
-        // Check if there are still documents to process at docSkipIndex
-        const documentsAvailable = await page.evaluate((skipIdx) => {
+        // CRITICAL: Pick the FIRST unread row (hasFontWeightBlack === true) that has not been skipped yet!
+        const unreadRows = Array.isArray(unreadCheck.rowDetails)
+            ? unreadCheck.rowDetails.filter(r => r.hasFontWeightBlack && !skippedRowIndices.has(r.rowIndex))
+            : [];
+
+        if (unreadRows.length === 0) {
+            console.log(chalk.green(`    → Semua baris belum dibaca (font-weight-black) pada halaman ini sudah diproses/dilewati (${skippedRowIndices.size} dilewati).`));
+            break;
+        }
+
+        const targetRowIndex = unreadRows[0].rowIndex;
+
+        // Verify Lihat button exists at targetRowIndex
+        const documentsAvailable = await page.evaluate((idx) => {
             const activeWindow = document.querySelector('.v-window-item--active') || document;
             const buttons = Array.from(activeWindow.querySelectorAll('button, .v-btn'));
             const lihatButtons = buttons.filter(btn => {
@@ -800,19 +833,19 @@ async function processDocumentsFromTable(page, menu, config) {
             });
             return {
                 totalLihat: lihatButtons.length,
-                hasDocuments: lihatButtons.length > skipIdx
+                hasDocuments: lihatButtons.length > idx
             };
-        }, docSkipIndex);
+        }, targetRowIndex);
 
         if (!documentsAvailable.hasDocuments) {
-            console.log(chalk.green(`    → Semua dokumen yang dapat diproses telah selesai (Total tombol: ${documentsAvailable.totalLihat}, Dilewati: ${docSkipIndex})`));
+            console.log(chalk.green(`    → Tombol Lihat untuk baris ke-${targetRowIndex + 1} tidak tersedia (Total tombol: ${documentsAvailable.totalLihat})`));
             break;
         }
 
-        console.log(chalk.gray(`    → Processing document ${processedCount + 1} (Baris ke-${docSkipIndex + 1} dari ${documentsAvailable.totalLihat} dokumen)...`));
+        console.log(chalk.gray(`    → Processing document ${processedCount + 1} (Baris belum dibaca ke-${targetRowIndex + 1} dari ${documentsAvailable.totalLihat} baris | sisa unread: ${unreadRows.length})...`));
 
-        // Process single document using docSkipIndex
-        const processed = await processSingleDocument(page, config, docSkipIndex);
+        // Process single document using targetRowIndex (guaranteed font-weight-black!)
+        const processed = await processSingleDocument(page, config, targetRowIndex);
 
         if (processed) {
             processedCount++;
@@ -826,18 +859,19 @@ async function processDocumentsFromTable(page, menu, config) {
 
         } else {
             failedAttemptsForCurrentDoc++;
-            console.log(chalk.red(`    ✗ Gagal/Lewati dokumen pada baris ke-${docSkipIndex + 1}`));
+            console.log(chalk.red(`    ✗ Gagal/Lewati dokumen pada baris ke-${targetRowIndex + 1}`));
 
             const currentUrl = page.url();
             const docId = extractDocId(currentUrl);
 
-            // Pastikan browser kembali ke halaman daftar dokumen dengan verifikasi penuh
-            await ensureBackToDocumentList(page);
+            // Pastikan browser benar-benar keluar dari detail URL kembali ke halaman daftar dokumen
+            await ensureBackToDocumentList(page, fallbackMenuUrl);
             const isResolved = docId && isDocumentResolved(docId).resolved;
 
-            // Jika dokumen sudah tercatat di SQLite (misal staff-only/no-feedback) atau sudah 2x coba, langsung lewati tanpa buang waktu!
+            // Jika dokumen sudah tercatat di SQLite (misal staff-only/no-feedback) atau sudah 2x coba, langsung lewati baris ini!
             if (isResolved || failedAttemptsForCurrentDoc >= 2) {
-                console.log(chalk.yellow(`    ⚠️ [SQLite Cache] Melewati dokumen baris ke-${docSkipIndex + 1} (${isResolved ? 'terkonfirmasi di SQLite' : 'setelah 2x percobaan'}).`));
+                console.log(chalk.yellow(`    ⚠️ [SQLite Cache] Melewati dokumen baris ke-${targetRowIndex + 1} (${isResolved ? 'terkonfirmasi di SQLite' : 'setelah 2x percobaan'}).`));
+                skippedRowIndices.add(targetRowIndex);
                 docSkipIndex++;
                 failedAttemptsForCurrentDoc = 0;
             } else {
@@ -867,7 +901,7 @@ async function processDocumentsFromTable(page, menu, config) {
     console.log(chalk.yellow('\n  🔹 STEP 4.5: Checking if sub-menu flow should continue...'));
 
     // Make sure we're on the document list page (not detail page)
-    await ensureBackToDocumentList(page);
+    await ensureBackToDocumentList(page, fallbackMenuUrl);
 
     // Click Disposisi tab to ensure we're on the right view
     const disposisiResult = await clickDisposisiTab(page);

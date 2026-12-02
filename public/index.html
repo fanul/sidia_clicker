@@ -282,9 +282,45 @@
               <option value="DONE">Selesai ✓</option>
             </select>
             <button type="button" id="btn-auto-link-memos" class="btn-sm btn-sm-primary">🔗 Auto-Link Memo Terkait</button>
+            <button type="button" id="btn-pm-ai-schedule" class="btn-sm btn-sm-primary" style="background:linear-gradient(135deg,#6366f1,#0ea5e9);border:none;color:#fff;">✨ Rekomendasi &amp; Jadwal AI</button>
             <span id="pm-msg" class="v2-inline-msg"></span>
           </div>
           <button type="button" id="btn-open-new-thread" class="btn btn-primary">+ Buat Proyek / Issue</button>
+        </div>
+
+        <!-- Multi-User Searchable Filter, Date Picker (8h/day) & Live Workload Status -->
+        <div class="pm-user-hub" id="pm-user-hub">
+          <div class="pm-user-search-wrap">
+            <label for="pm-user-search" class="pm-hub-lbl">👤 User:</label>
+            <div class="pm-searchable-select" id="pm-user-combo">
+              <input type="text" id="pm-user-search" placeholder="🔍 Cari user atau pilih Semua User..." autocomplete="off" value="Mohammad Afwanul Hakim">
+              <button type="button" id="pm-user-all-btn" class="btn-sm btn-sm-ghost" title="Tampilkan semua user">👥 Semua</button>
+              <div id="pm-user-dropdown" class="pm-user-dropdown" style="display:none;"></div>
+            </div>
+            <div class="pm-date-controls" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto;">
+              <label for="pm-workload-date" class="pm-hub-lbl">📅 Tanggal (8 jam/hari):</label>
+              <input type="date" id="pm-workload-date" class="pm-status-sel" style="padding:5px 8px;">
+              <button type="button" id="pm-date-today" class="btn-sm btn-sm-ghost">Hari Ini</button>
+              <button type="button" id="pm-date-tomorrow" class="btn-sm btn-sm-ghost">Besok</button>
+              <button type="button" id="pm-date-all" class="btn-sm btn-sm-ghost">Semua Hari</button>
+            </div>
+          </div>
+          <div id="pm-workload-strip" class="pm-workload-strip"></div>
+        </div>
+
+        <!-- Personal AI Work Planner & Ideal Timeline -->
+        <div id="pm-ai-planner" class="pm-planner-card" style="margin-bottom:14px;">
+          <div class="pm-planner-head">
+            <div>
+              <strong id="pm-planner-heading">📅 Jadwal &amp; Rekomendasi Kerja Ideal</strong>
+              <div id="pm-planner-summary" class="pm-planner-sub">Memuat jadwal harian AI...</div>
+            </div>
+            <div class="acc-btns">
+              <span id="pm-planner-meta" class="acc-pill"></span>
+              <button type="button" id="btn-pm-planner-toggle" class="btn-sm btn-sm-ghost">▾ Lipat</button>
+            </div>
+          </div>
+          <div id="pm-planner-timeline" class="pm-timeline-grid"></div>
         </div>
 
         <div id="pm-new-form-wrap" class="v2-card-sub" style="display:none; margin-bottom:14px;">
@@ -366,7 +402,9 @@
         <strong id="doc-detail-title">Detail Telemetri &amp; 3D Vector Connection</strong>
         <div class="acc-btns">
           <button type="button" id="btn-detail-open-pdf" class="btn-sm btn-sm-primary" style="display:none;">📄 Preview PDF</button>
+          <button type="button" id="btn-toggle-3d-labels" class="btn-sm btn-sm-ghost" title="Tampilkan / sembunyikan label garis sebab-akibat">🏷 Label Garis: ON</button>
           <button type="button" id="btn-reset-3d-cam" class="btn-sm btn-sm-ghost">🔄 Reset 3D</button>
+          <button type="button" id="btn-toggle-detail-json" class="btn-sm btn-sm-ghost" title="Tampilkan atau sembunyikan panel JSON telemetri">{ } Tampilkan JSON</button>
           <button type="button" id="btn-copy-doc-detail" class="btn-sm btn-sm-ghost">📋 Salin JSON</button>
           <button type="button" id="btn-close-doc-detail" class="btn-sm btn-danger-sm">✕ Tutup</button>
         </div>
@@ -391,6 +429,10 @@
               <div class="v3d-leg-item active" data-v3d-type="entity" title="Klik untuk ON/OFF layer Sub-Konteks & Referensi">
                 <input type="color" class="v3d-color-pick" data-v3d-color="entity" value="#f43f5e" title="Ubah warna Sub-Konteks">
                 <span>Sub-Konteks</span>
+              </div>
+              <div class="v3d-leg-item active" data-v3d-type="participant" title="Klik untuk ON/OFF layer Peserta Lampiran">
+                <input type="color" class="v3d-color-pick" data-v3d-color="participant" value="#14b8a6" title="Ubah warna Peserta">
+                <span>Peserta</span>
               </div>
               <div class="v3d-leg-item active" data-v3d-type="related_doc" title="Klik untuk ON/OFF layer Korespondensi">
                 <input type="color" class="v3d-color-pick" data-v3d-color="related_doc" value="#10b981" title="Ubah warna Korespondensi">
@@ -422,6 +464,39 @@
         </div>
       </div>
       <div class="v2-modal-body" id="v3d-node-body"></div>
+    </div>
+  </div>
+
+  <!-- Centered Popup Modal for 2D Causal Flow Diagram + Full LLM Reply & Assignment -->
+  <div id="causal-flow-modal" class="v2-modal-backdrop" style="display:none; z-index:9999;" role="dialog" aria-modal="true">
+    <div class="v2-modal-dialog" style="width:min(1120px, 95vw); max-height:90vh;">
+      <div class="v2-modal-header">
+        <strong id="cf2d-title">📊 Alur Sebab-Akibat &amp; Penugasan Saya (MO155640)</strong>
+        <div class="acc-btns">
+          <button type="button" id="btn-cf2d-open-pdf" class="btn-sm btn-sm-primary" style="display:none;">📄 Preview PDF</button>
+          <button type="button" id="btn-cf2d-open-3d" class="btn-sm btn-sm-ghost">🌌 Buka 3D View</button>
+          <button type="button" id="btn-close-cf2d" class="btn-sm btn-danger-sm">✕ Tutup</button>
+        </div>
+      </div>
+      <div class="v2-modal-body" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="cf2d-top-grid">
+          <div class="cf2d-box cf2d-reply-box">
+            <div class="cf2d-box-lbl">💬 Balasan Feedback LLM Lengkap</div>
+            <div id="cf2d-llm-reply" class="cf2d-box-val">-</div>
+          </div>
+          <div class="cf2d-box cf2d-summary-box">
+            <div class="cf2d-box-lbl">🎯 Inti Penugasan untuk MO155640 / Mohammad Afwanul Hakim</div>
+            <div id="cf2d-summary" class="cf2d-box-val">-</div>
+          </div>
+        </div>
+        <div class="cf2d-canvas-shell">
+          <div class="cf2d-canvas-head">
+            <span><strong>🔀 Diagram Alur Sebab-Akibat (2D Flowchart)</strong> <small style="opacity:0.75;">(Klik kartu node di bawah untuk lihat detail &amp; kutipan asli PDF)</small></span>
+          </div>
+          <div id="cf2d-svg-wrap" class="cf2d-svg-wrap"></div>
+        </div>
+        <div id="cf2d-node-detail"></div>
+      </div>
     </div>
   </div>
 
@@ -527,10 +602,11 @@
 <script src="/js/modules/api.js"></script>
 <script src="/js/modules/accountsUI.js"></script>
 <script src="/js/modules/pipelineUI.js"></script>
-<script src="/js/modules/threadsUI.js"></script>
-<script src="/js/modules/vectorGraph3D.js"></script>
-<script src="/js/modules/explorerUI.js"></script>
-<script src="/js/modules/chatbotUI.js"></script>
-<script src="/js/dashboard.js"></script>
+<script src="/js/modules/threadsUI.js?v=20261202c"></script>
+<script src="/js/modules/vectorGraph3D.js?v=20261202c"></script>
+<script src="/js/modules/causalFlowChart2D.js?v=20261202c"></script>
+<script src="/js/modules/explorerUI.js?v=20261202c"></script>
+<script src="/js/modules/chatbotUI.js?v=20261202c"></script>
+<script src="/js/dashboard.js?v=20261202c"></script>
 </body>
 </html>

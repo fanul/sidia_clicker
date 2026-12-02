@@ -123,14 +123,50 @@ async function processSingleDocument(page, config, targetIndex = 0) {
 
         console.log(chalk.green('      ✓ Lihat button clicked successfully'));
 
-        // STEP 2: Wait for page navigation after Lihat click
-        console.log(chalk.gray('      → Waiting for page navigation after Lihat click...'));
-        await sleep(3000); // Give time for page navigation
+        // STEP 2: Wait for detail page navigation & AJAX content to actually finish rendering
+        console.log(chalk.gray('      → Waiting for detail page & AJAX content to render...'));
+        let detailReady = false;
+        let reloadedOnce = false;
+        for (let w = 1; w <= 14; w++) {
+            await sleep(1000);
+            const state = await page.evaluate(() => {
+                const url = window.location.href || '';
+                const isDetailUrl = /[?&]obj=/.test(url) || /\/inbox\/[A-Za-z0-9_-]+/.test(url);
+                const hasLoading = document.querySelector('.v-progress-linear, .v-progress-circular, [role="progressbar"]') !== null;
+                const btns = Array.from(document.querySelectorAll('button, .v-btn, [type="button"]'))
+                    .filter(b => b.offsetParent !== null)
+                    .map(b => (b.textContent || '').trim().toUpperCase());
+                const hasKembali = btns.some(t => t.includes('KEMBALI') || t.includes('BACK'));
+                const hasFullPdf = btns.some(t => t.includes('FULL PDF') || t.includes('UNDUH') || t.includes('PDF'));
+                const hasFeedback = btns.some(t => t.includes('FEEDBACK'));
+                const bodyLen = (document.body?.innerText || '').trim().length;
+                return { isDetailUrl, hasLoading, hasKembali, hasFullPdf, hasFeedback, visibleBtnCount: btns.length, bodyLen };
+            });
+            if (state.isDetailUrl && !state.hasLoading && (state.hasKembali || state.hasFullPdf || state.hasFeedback)) {
+                detailReady = true;
+                break;
+            }
+            if (w >= 5 && state.isDetailUrl && (state.hasKembali || state.hasFullPdf || state.hasFeedback)) {
+                detailReady = true;
+                break;
+            }
+            // If Vue SPA navigated to detail URL but rendered blank after 6s, reload once cleanly!
+            if (w === 6 && !reloadedOnce && state.isDetailUrl && !state.hasKembali && !state.hasFullPdf && !state.hasFeedback) {
+                reloadedOnce = true;
+                console.log(chalk.yellow('      → Halaman detail Vue SPA tampak kosong, melakukan reload 1x...'));
+                await page.reload({ waitUntil: 'networkidle2', timeout: 20000 }).catch(() => {});
+            }
+        }
 
         // Check current URL to confirm navigation
         const currentUrl = page.url();
-        console.log(chalk.gray(`      → Current URL: ${currentUrl}`));
+        console.log(chalk.gray(`      → Current URL: ${currentUrl} (detailReady: ${detailReady})`));
         const docId = extractDocId(currentUrl);
+
+        if (!detailReady) {
+            console.log(chalk.yellow(`      ⚠ Halaman detail belum selesai termuat (AJAX lambat/kosong) — batal simpan cache agar tidak merusak data, akan dicoba ulang.`));
+            return false;
+        }
 
         if (docId) {
             const cached = isDocumentResolved(docId);

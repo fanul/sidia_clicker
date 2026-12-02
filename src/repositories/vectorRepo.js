@@ -254,7 +254,7 @@ function getDocumentVectorGraph(docId) {
     const doc = db.prepare(`
         SELECT id, nomor_naskah, perihal, pengirim, tanggal, menu, status,
                disposisi_json, detail_disposisi_json, feedback_others_json, disposisi_others_json,
-               pdf_path, pdf_pages, pdf_text, llm_reply
+               pdf_path, pdf_pages, pdf_text, llm_reply, graph_json
         FROM documents WHERE id = ?
     `).get(docId);
     if (!doc) return { nodes: [], edges: [] };
@@ -267,6 +267,8 @@ function getDocumentVectorGraph(docId) {
     const embeddedChunksCount = chunks.filter(c => c.embedding_json && c.embedding_dim > 0).length;
     const allParticipants = extractParticipantsFromText(doc.pdf_text || '');
     const allRegulations = extractRegulationsFromText(doc.pdf_text || '');
+    const cachedGraph = safeJsonParse(doc.graph_json, null);
+    const hasLlmGraph = !!(cachedGraph && Array.isArray(cachedGraph.nodes) && cachedGraph.nodes.length > 0);
 
     const nodes = [];
     const edges = [];
@@ -282,9 +284,10 @@ function getDocumentVectorGraph(docId) {
         label: doc.nomor_naskah || (doc.perihal ? doc.perihal.slice(0, 26) : doc.id.slice(0, 14)),
         subtitle: doc.perihal || doc.menu || 'Dokumen Aktif',
         details: {
-            jenis: 'Dokumen Aktif',
+            jenis: hasLlmGraph ? `Dokumen Aktif (Hybrid GraphRAG · ${cachedGraph.model || 'LLM'})` : 'Dokumen Aktif',
             nomor_naskah: doc.nomor_naskah || '-',
             perihal: doc.perihal || '-',
+            ...(hasLlmGraph && cachedGraph.ringkasan_inti ? { ringkasan_eksekutif_llm: cachedGraph.ringkasan_inti } : {}),
             tanggal: doc.tanggal || '-',
             status: doc.status || '-',
             pdf_pages: doc.pdf_pages || 0,
@@ -330,11 +333,127 @@ function getDocumentVectorGraph(docId) {
         });
     });
 
-    // 3. Meaningful Semantic Context Nodes + Derived Sub-Context Entity/Reference Nodes
+    // 3. Hybrid LLM GraphRAG Causal Graph (preferred when cached) OR Fallback Dynamic Chunk Extractor
     let centerVec = null;
+    for (const ch of chunks) {
+        const emb = safeJsonParse(ch.embedding_json, null);
+        if (Array.isArray(emb) && emb.length > 0) { centerVec = emb; break; }
+    }
     const seenTopics = new Map();
-    const entityNodeByKey = new Map(); // entityKey -> { id, node }
+    const entityNodeByKey = new Map(); // entityKey -> node
 
+    if (hasLlmGraph) {
+        const localKeyToId = new Map();
+        localKeyToId.set('DOC', centerId);
+
+        cachedGraph.nodes.forEach((kn, ni) => {
+            const mappedType = kn.type === 'rule' ? 'entity' : (kn.type === 'actor' ? 'person' : 'context');
+            const normUpper = String(kn.label || '').trim().toUpperCase();
+            if (mappedType === 'person' && personNodeByKey.has(normUpper)) {
+                localKeyToId.set(kn.key, personNodeByKey.get(normUpper));
+                return;
+            }
+            const ang = (ni / Math.max(1, cachedGraph.nodes.length)) * Math.PI * 2;
+            const rad = mappedType === 'context' ? 135 : (mappedType === 'entity' ? 195 : 165);
+            const yPos = mappedType === 'person' ? 68 : (mappedType === 'entity' ? -72 : ((ni % 3) - 1) * 30);
+            const nid = `kg:${kn.key || ni}`;
+            const nodeObj = {
+                id: nid,
+                type: mappedType,
+                entity_key: kn.key,
+                label: String(kn.label || kn.key).slice(0, 36),
+                subtitle: `${kn.category || mappedType} · LLM GraphRAG`,
+                details: {
+                    jenis: `Hybrid GraphRAG (${kn.category || mappedType})`,
+                    poin_penting: kn.detail || '-',
+                    kutipan_asli_pdf: kn.quote || '-',
+                    dokumen_terhubung: [doc.nomor_naskah || doc.perihal || doc.id]
+                },
+                x: Number((Math.cos(ang) * rad).toFixed(1)),
+                y: Number(yPos.toFixed(1)),
+                z: Number((Math.sin(ang) * rad).toFixed(1))
+            };
+            nodes.push(nodeObj);
+            localKeyToId.set(kn.key, nid);
+            if (mappedType === 'entity') entityNodeByKey.set(String(kn.label || kn.key).toLowerCase(), nodeObj);
+        });
+
+        const connected = new Set([centerId]);
+        for (const ke of (cachedGraph.edges || [])) {
+            const fid = localKeyToId.get(ke.from);
+            const tid = localKeyToId.get(ke.to);
+            if (!fid || !tid || fid === tid) continue;
+            const target = nodes.find(x => x.id === tid);
+            const kind = target ? (target.type === 'person' ? 'person' : (target.type === 'entity' ? 'entity' : 'context')) : 'context';
+            edges.push({
+                from: fid,
+                to: tid,
+                weight: 0.88,
+                kind,
+                edgeLabel: String(ke.label || 'terkait').slice(0, 34)
+            });
+            connected.add(fid);
+            connected.add(tid);
+        }
+        for (const [k, nid] of localKeyToId.entries()) {
+            if (k !== 'DOC' && !connected.has(nid)) {
+                const target = nodes.find(x => x.id === nid);
+                edges.push({
+                    from: centerId,
+                    to: nid,
+                    weight: 0.78,
+                    kind: target?.type === 'entity' ? 'entity' : 'context',
+                    edgeLabel: 'memuat poin'
+                });
+            }
+        }
+
+        // Hybrid Table Parser: attach Lampiran participant clusters per Kanwil (0 LLM tokens!)
+        if (allParticipants.length > 0) {
+            const rawPdf = String(doc.pdf_text || '').replace(/\s+/g, ' ');
+            const byKanwil = new Map();
+            for (const p of allParticipants) {
+                const idx = rawPdf.indexOf(p.npk);
+                const seg = idx >= 0 ? rawPdf.slice(idx, idx + 240) : '';
+                const km = seg.match(/Kantor\s+Wilayah\s+[A-Za-z\s]{3,30}?(?=\s+(?:Batch|Kamis|Jumat|\d|$))/);
+                const bm = seg.match(/(Batch\s+\d)/i);
+                const kw = km ? km[0].replace(/^Kantor Wilayah /i, 'Kanwil ').trim() : 'Kantor Pusat';
+                const batch = bm ? bm[1] : 'Peserta';
+                if (!byKanwil.has(kw)) byKanwil.set(kw, { batch, list: [] });
+                byKanwil.get(kw).list.push(p);
+            }
+            let pIdx = 0;
+            for (const [kw, info] of byKanwil.entries()) {
+                if (pIdx >= 10) break;
+                const rep = info.list[0];
+                const ang = (pIdx++ / Math.min(10, byKanwil.size)) * Math.PI * 2 + 0.25;
+                const pid = `part:${rep.npk}`;
+                nodes.push({
+                    id: pid,
+                    type: 'participant',
+                    label: `${rep.name} (+${info.list.length - 1})`,
+                    subtitle: `${info.batch} · ${kw} (${info.list.length} org)`,
+                    details: {
+                        jenis: 'Peserta Lampiran per Wilayah (Hybrid Table Parser)',
+                        kantor_wilayah: kw,
+                        batch: info.batch,
+                        total_peserta_wilayah: `${info.list.length} orang`,
+                        daftar_peserta: info.list.slice(0, 20).map(x => `${x.name} (NPK ${x.npk})`)
+                    },
+                    x: Number((Math.cos(ang) * 225).toFixed(1)),
+                    y: Number((-108 + (pIdx % 2) * 26).toFixed(1)),
+                    z: Number((Math.sin(ang) * 225).toFixed(1))
+                });
+                edges.push({
+                    from: centerId,
+                    to: pid,
+                    weight: 0.82,
+                    kind: 'participant',
+                    edgeLabel: `peserta ${info.batch} · ${kw.slice(0, 14)}`
+                });
+            }
+        }
+    } else {
     chunks.forEach((ch, idx) => {
         const emb = safeJsonParse(ch.embedding_json, null);
         if (!centerVec && Array.isArray(emb) && emb.length > 0) centerVec = emb;
@@ -436,6 +555,7 @@ function getDocumentVectorGraph(docId) {
             }
         });
     });
+    }
 
     // 4. Related Correspondence Documents (connected by Vector Similarity, Shared People, Shared Sub-Context Entities & Referenced Letters!)
     const otherDocs = db.prepare(`

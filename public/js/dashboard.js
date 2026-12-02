@@ -39,7 +39,10 @@
         if (summaryTitle && TAB_TITLES[target]) summaryTitle.textContent = TAB_TITLES[target];
         if (modal) modal.style.display = 'flex';
         if (target === 'explorer') window.SidiaExplorerUI.refreshFeed();
-        if (target === 'threads' && window.SidiaThreadsUI) window.SidiaThreadsUI.loadThreads();
+        if (target === 'threads' && window.SidiaThreadsUI) {
+          window.SidiaThreadsUI.loadThreads();
+          if (window.SidiaThreadsUI.loadPersonalSchedule) window.SidiaThreadsUI.loadPersonalSchedule();
+        }
         if (target === 'accounts' && window.SidiaAccountsUI) window.SidiaAccountsUI.loadAccounts();
       });
     });

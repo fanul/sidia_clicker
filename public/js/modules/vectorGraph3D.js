@@ -12,6 +12,7 @@ window.VectorGraph3D = (function () {
     person: '#a855f7',
     context: '#38bdf8',
     entity: '#f43f5e',
+    participant: '#14b8a6',
     related_doc: '#10b981'
   };
 
@@ -31,7 +32,8 @@ window.VectorGraph3D = (function () {
       this.ctx = this.canvas ? this.canvas.getContext('2d') : null;
       this.nodes = [];
       this.edges = [];
-      this.visibleTypes = new Set(['center', 'person', 'context', 'entity', 'related_doc']);
+      this.visibleTypes = new Set(['center', 'person', 'context', 'entity', 'participant', 'related_doc']);
+      this.showEdgeLabels = true;
       this.colors = this._loadColors();
       this.rotX = 0.35;
       this.rotY = 0.55;
@@ -114,6 +116,11 @@ window.VectorGraph3D = (function () {
       if (this.visibleTypes.has(type)) this.visibleTypes.delete(type);
       else this.visibleTypes.add(type);
       return this.visibleTypes.has(type);
+    }
+
+    toggleEdgeLabels() {
+      this.showEdgeLabels = !this.showEdgeLabels;
+      return this.showEdgeLabels;
     }
 
     resetCamera() {
@@ -199,7 +206,8 @@ window.VectorGraph3D = (function () {
         return p;
       });
 
-      // Draw typed correspondence & semantic edges (only when both endpoints are visible)
+      // Draw typed correspondence, causal & semantic edges (only when both endpoints are visible)
+      const focusId = (this.hoveredNode && this.hoveredNode.id) || this.selectedNodeId;
       for (let i = 0; i < this.edges.length; i++) {
         const e = this.edges[i];
         const a = projMap.get(e.from);
@@ -209,9 +217,14 @@ window.VectorGraph3D = (function () {
         const isPerson = e.kind === 'person';
         const isSim = e.kind === 'similarity';
         const isEntity = e.kind === 'entity';
-        const edgeHex = isPerson ? this.colors.person : (isSim ? this.colors.related_doc : (isEntity ? this.colors.entity : this.colors.context));
-        ctx.strokeStyle = hexToRgba(edgeHex, isSim ? (0.38 + (e.weight || 0.4) * 0.5) : (isPerson ? 0.62 : (isEntity ? 0.55 : 0.45)));
-        ctx.lineWidth = isSim ? 1.9 : (isPerson ? 1.5 : (isEntity ? 1.3 : 1.15));
+        const isParticipant = e.kind === 'participant';
+        const isFocused = focusId && (e.from === focusId || e.to === focusId);
+        const edgeHex = isPerson ? this.colors.person
+          : (isSim ? this.colors.related_doc
+            : (isEntity ? this.colors.entity
+              : (isParticipant ? this.colors.participant : this.colors.context)));
+        ctx.strokeStyle = hexToRgba(edgeHex, isFocused ? 0.95 : (isSim ? (0.42 + (e.weight || 0.4) * 0.48) : (isPerson ? 0.62 : 0.48)));
+        ctx.lineWidth = isFocused ? 2.4 : (isSim ? 1.9 : (isPerson ? 1.5 : 1.25));
         ctx.beginPath();
         ctx.moveTo(a.sx, a.sy);
         ctx.lineTo(b.sx, b.sy);
@@ -223,14 +236,14 @@ window.VectorGraph3D = (function () {
         const py = a.sy + (b.sy - a.sy) * u;
         ctx.fillStyle = edgeHex;
         ctx.beginPath();
-        ctx.arc(px, py, isEntity ? 2.0 : 2.3, 0, Math.PI * 2);
+        ctx.arc(px, py, isFocused ? 2.8 : 2.1, 0, Math.PI * 2);
         ctx.fill();
 
-        if (e.edgeLabel && (isSim || isPerson || isEntity)) {
+        if (e.edgeLabel && (isFocused || this.showEdgeLabels)) {
           const mx = (a.sx + b.sx) / 2, my = (a.sy + b.sy) / 2;
-          ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
-          ctx.fillStyle = edgeHex;
-          ctx.fillText(String(e.edgeLabel).slice(0, 18), mx + 4, my - 3);
+          ctx.font = (isFocused ? '700 10px' : '600 9px') + ' "Plus Jakarta Sans", sans-serif';
+          ctx.fillStyle = isFocused ? '#ffffff' : edgeHex;
+          ctx.fillText(String(e.edgeLabel).slice(0, 28), mx + 4, my - 3);
         }
       }
 
@@ -239,7 +252,7 @@ window.VectorGraph3D = (function () {
 
       for (const p of sorted) {
         const n = p.node;
-        const baseR = n.type === 'center' ? 15 : (n.type === 'related_doc' ? 11 : (n.type === 'person' ? 9.5 : (n.type === 'entity' ? 6.5 : 8)));
+        const baseR = n.type === 'center' ? 15 : (n.type === 'related_doc' ? 11 : (n.type === 'person' ? 9.5 : (n.type === 'participant' ? 7 : (n.type === 'entity' ? 7 : 8.5))));
         const r = Math.max(4, baseR * p.scale);
         const color = this.colors[n.type] || '#38bdf8';
 

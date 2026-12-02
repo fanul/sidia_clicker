@@ -130,7 +130,8 @@ async function launchBrowser(headless = false, options = {}) {
             console.log(chalk.green('  ✓ Terdeteksi Chrome Port 9222 aktif! Menghubungkan ke browser...'));
             const browser = await puppeteer.connect({
                 browserURL: 'http://127.0.0.1:9222',
-                defaultViewport: null
+                defaultViewport: null,
+                protocolTimeout: 300000
             });
             browser._isConnectedBrowser = true;
             return browser;
@@ -156,7 +157,8 @@ async function launchBrowser(headless = false, options = {}) {
         userDataDir: profileDir,
         args: launchArgs,
         defaultViewport: null,
-        windowsHide: false
+        windowsHide: false,
+        protocolTimeout: 300000
     };
 
     if (chromeExecutable) {

@@ -6,8 +6,18 @@ window.SidiaThreadsUI = (function () {
   'use strict';
 
   const { $, escHtml, apiJson } = window.SidiaAPI;
+  function getLocalIsoDate(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   let cachedThreads = [];
   let activeFilter = 'ALL';
+  let selectedUser = 'MOHAMMAD AFWANUL HAKIM';
+  let selectedDate = getLocalIsoDate(0); // 'YYYY-MM-DD' or 'ALL'
+  let cachedSchedule = null;
+  let cachedUsers = [];
 
   const STATUS_LABELS = {
     OPEN: 'Baru',
@@ -20,9 +30,15 @@ window.SidiaThreadsUI = (function () {
     const grid = $('pm-threads-grid');
     if (!grid) return;
 
-    const list = activeFilter === 'ALL'
+    let list = activeFilter === 'ALL'
       ? cachedThreads
       : cachedThreads.filter(t => t.status === activeFilter);
+    if (selectedUser !== 'ALL') {
+      list = list.filter(t => {
+        const hay = `${t.pic || ''} ${t.title || ''} ${t.action_notes || ''}`.toUpperCase();
+        return hay.includes(selectedUser) || selectedUser.split(' ').some(w => w.length >= 5 && hay.includes(w));
+      });
+    }
 
     if (list.length === 0) {
       grid.innerHTML = '<div class="v2-empty">Belum ada proyek/rangkaian memo pada filter ini. Klik <strong>🔗 Auto-Link Memo</strong> atau <strong>+ Buat Proyek</strong>.</div>';
@@ -96,6 +112,150 @@ window.SidiaThreadsUI = (function () {
       if ($('pm-kpi-wait')) $('pm-kpi-wait').textContent = c.WAITING_REPLY || 0;
       if ($('pm-kpi-done')) $('pm-kpi-done').textContent = c.DONE || 0;
       renderThreads();
+    } catch {}
+  }
+
+  function renderUserWorkloadStrip(users = []) {
+    cachedUsers = Array.isArray(users) ? users : [];
+    const strip = $('pm-workload-strip');
+    if (strip) {
+      const allActive = cachedUsers.reduce((s, u) => s + (u.activeTasks || 0), 0);
+      const cards = [
+        `<button type="button" class="pm-user-card ${selectedUser === 'ALL' ? 'active' : ''}" data-pick-user="ALL">
+          <div class="pm-uc-top"><strong>👥 Semua User</strong><span class="pm-busy-pill level-medium">${cachedUsers.length} org</span></div>
+          <div class="pm-uc-meta">${allActive} tugas aktif total</div>
+        </button>`
+      ];
+      for (const u of cachedUsers.slice(0, 8)) {
+        const isSel = selectedUser === u.id;
+        const cap = u.capacityHours || 8;
+        const hrsText = selectedDate === 'ALL'
+          ? `Puncak ${u.peakDayHours || 0}/${cap}j (${u.loadPct}%) • Total ${u.estHours}j`
+          : `${u.estHours}/${cap} jam (${u.loadPct}%) • Sisa ${u.remainingHours ?? Math.max(0, cap - u.estHours)}j`;
+        cards.push(`
+          <button type="button" class="pm-user-card ${isSel ? 'active' : ''}" data-pick-user="${escHtml(u.id)}">
+            <div class="pm-uc-top">
+              <strong>${escHtml(u.name)}</strong>
+              <span class="pm-busy-pill level-${escHtml(u.busyLevel)}">${escHtml(u.busyStatus)}</span>
+            </div>
+            <div class="pm-uc-meta">${hrsText} • ${u.activeTasks} tugas</div>
+            <div class="pm-uc-bar"><div class="pm-uc-fill level-${escHtml(u.busyLevel)}" style="width:${u.loadPct}%"></div></div>
+          </button>`);
+      }
+      strip.innerHTML = cards.join('');
+    }
+    renderUserDropdown($('pm-user-search') ? $('pm-user-search').value : '', false);
+  }
+
+  function renderUserDropdown(query = '', show = true) {
+    const dd = $('pm-user-dropdown');
+    if (!dd) return;
+    if (!show) { dd.style.display = 'none'; return; }
+    const q = String(query || '').trim().toLowerCase();
+    const filtered = cachedUsers.filter(u => !q || u.name.toLowerCase().includes(q) || u.busyStatus.toLowerCase().includes(q));
+    dd.innerHTML = `
+      <div class="pm-dd-item ${selectedUser === 'ALL' ? 'active' : ''}" data-pick-user="ALL">
+        <span>👥 <strong>Semua User (All Users)</strong></span>
+        <span class="pm-busy-pill level-medium">${cachedUsers.length} user</span>
+      </div>
+      ${filtered.map(u => `
+        <div class="pm-dd-item ${selectedUser === u.id ? 'active' : ''}" data-pick-user="${escHtml(u.id)}">
+          <span>👤 ${escHtml(u.name)} <small style="opacity:0.7;">(${u.activeTasks} tugas · ${u.estHours}j)</small></span>
+          <span class="pm-busy-pill level-${escHtml(u.busyLevel)}">${escHtml(u.busyStatus)}</span>
+        </div>
+      `).join('')}
+    `;
+    dd.style.display = 'block';
+  }
+
+  function selectUserFilter(userId) {
+    selectedUser = userId || 'ALL';
+    if ($('pm-user-search')) {
+      const found = cachedUsers.find(u => u.id === selectedUser);
+      $('pm-user-search').value = selectedUser === 'ALL' ? 'Semua User (All Users)' : (found ? found.name : selectedUser);
+    }
+    renderUserWorkloadStrip(cachedUsers);
+    renderPersonalSchedule(cachedSchedule);
+    renderThreads();
+  }
+
+  function renderPersonalSchedule(sched) {
+    cachedSchedule = sched;
+    const wrap = $('pm-ai-planner');
+    const grid = $('pm-planner-timeline');
+    if (!wrap || !grid) return;
+    if (!sched || !Array.isArray(sched.tasks) || sched.tasks.length === 0) {
+      wrap.style.display = 'none';
+      return;
+    }
+    wrap.style.display = 'block';
+    const userObj = cachedUsers.find(u => u.id === selectedUser);
+    const filteredTasks = selectedUser === 'ALL'
+      ? sched.tasks
+      : sched.tasks.filter(t => String(t.owner_user || '').toUpperCase().includes(selectedUser) || selectedUser.includes(String(t.owner_user || '').toUpperCase()));
+
+    if ($('pm-planner-heading')) {
+      $('pm-planner-heading').textContent = selectedUser === 'ALL'
+        ? '📅 Jadwal & Rekomendasi Kerja Ideal — Semua User'
+        : `📅 Jadwal & Rekomendasi Kerja Ideal — ${userObj ? userObj.name : selectedUser}`;
+    }
+    if ($('pm-planner-summary')) $('pm-planner-summary').textContent = sched.ringkasan_eksekutif || '';
+    if ($('pm-planner-meta')) {
+      const doneCnt = filteredTasks.filter(t => t.done).length;
+      $('pm-planner-meta').textContent = `${doneCnt}/${filteredTasks.length} tugas · ${sched.model || 'AI'}`;
+    }
+
+    if (filteredTasks.length === 0) {
+      grid.innerHTML = `<div class="v2-empty" style="grid-column:1 / -1;padding:16px;">Tidak ada tugas terjadwal untuk user ini. Pilih <strong>Semua User</strong> atau klik <strong>✨ Rekomendasi &amp; Jadwal AI</strong>.</div>`;
+      return;
+    }
+
+    const byDate = new Map();
+    const sortedTasks = [...filteredTasks].sort((a, b) => String(a.tanggal || '').localeCompare(String(b.tanggal || '')));
+    for (const t of sortedTasks) {
+      const k = `${t.tanggal || '-'}|${t.hari_label || ''}`;
+      if (!byDate.has(k)) byDate.set(k, { tanggal: t.tanggal || '-', hari: t.hari_label || '', items: [] });
+      byDate.get(k).items.push(t);
+    }
+
+    grid.innerHTML = Array.from(byDate.values()).map(day => {
+      const isSelectedDay = selectedDate !== 'ALL' && day.tanggal === selectedDate;
+      return `
+      <div class="pm-day-col" style="${isSelectedDay ? 'border-color:var(--v2-accent);box-shadow:0 0 0 2px var(--v2-accent-soft);' : ''}">
+        <div class="pm-day-head">
+          <strong>${escHtml(day.hari || day.tanggal)}${isSelectedDay ? ' ★' : ''}</strong>
+          <span>${escHtml(day.tanggal)}</span>
+        </div>
+        <div class="pm-day-list">
+          ${day.items.map(t => `
+            <div class="pm-task-item prio-${escHtml((t.prioritas || 'MEDIUM').toLowerCase())} ${t.done ? 'is-done' : ''}">
+              <label class="pm-task-top">
+                <input type="checkbox" class="pm-sched-chk" data-sched-id="${escHtml(t.id)}" ${t.done ? 'checked' : ''}>
+                <span class="pm-task-title">${escHtml(t.judul)}</span>
+                <span class="pm-prio-badge">${escHtml(t.prioritas)}</span>
+              </label>
+              <div class="pm-task-action">${escHtml(t.rekomendasi_aksi)}</div>
+              <div class="pm-task-chips">
+                <span class="pm-pic-chip">🤝 ${escHtml(t.koordinasi_dengan)}</span>
+                <span class="pm-doc-chip">📄 ${escHtml(t.nomor_naskah)}</span>
+                <span class="pm-est-chip">⏱ ${escHtml(t.estimasi)}</span>
+                ${selectedUser === 'ALL' && t.owner_user ? `<span class="pm-owner-chip">👤 ${escHtml(t.owner_user)}</span>` : ''}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  async function loadPersonalSchedule() {
+    try {
+      const q = selectedDate && selectedDate !== 'ALL' ? `?date=${encodeURIComponent(selectedDate)}` : '';
+      const res = await apiJson(`/api/threads/ai-schedule${q}`);
+      if (res.ok) {
+        if (Array.isArray(res.users)) renderUserWorkloadStrip(res.users);
+        if (res.schedule) renderPersonalSchedule(res.schedule);
+      }
     } catch {}
   }
 
@@ -186,8 +346,89 @@ window.SidiaThreadsUI = (function () {
       });
     }
 
+    if ($('pm-user-search')) {
+      $('pm-user-search').onfocus = () => renderUserDropdown('', true);
+      $('pm-user-search').oninput = (e) => renderUserDropdown(e.target.value, true);
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#pm-user-combo')) renderUserDropdown('', false);
+      });
+    }
+    if ($('pm-user-all-btn')) $('pm-user-all-btn').onclick = () => selectUserFilter('ALL');
+    const dateInput = $('pm-workload-date');
+    const applyDate = (dVal) => {
+      selectedDate = dVal || 'ALL';
+      if (dateInput) dateInput.value = selectedDate === 'ALL' ? '' : selectedDate;
+      loadPersonalSchedule();
+    };
+    if (dateInput) {
+      dateInput.value = selectedDate === 'ALL' ? '' : selectedDate;
+      dateInput.onchange = (e) => applyDate(e.target.value || 'ALL');
+    }
+    if ($('pm-date-today')) $('pm-date-today').onclick = () => applyDate(getLocalIsoDate(0));
+    if ($('pm-date-tomorrow')) $('pm-date-tomorrow').onclick = () => applyDate(getLocalIsoDate(1));
+    if ($('pm-date-all')) $('pm-date-all').onclick = () => applyDate('ALL');
+    if ($('pm-user-dropdown')) {
+      $('pm-user-dropdown').addEventListener('click', (e) => {
+        const item = e.target.closest('[data-pick-user]');
+        if (item) selectUserFilter(item.getAttribute('data-pick-user'));
+      });
+    }
+    if ($('pm-workload-strip')) {
+      $('pm-workload-strip').addEventListener('click', (e) => {
+        const card = e.target.closest('[data-pick-user]');
+        if (card) selectUserFilter(card.getAttribute('data-pick-user'));
+      });
+    }
+
+    if ($('btn-pm-ai-schedule')) {
+      $('btn-pm-ai-schedule').onclick = async () => {
+        const btn = $('btn-pm-ai-schedule');
+        btn.disabled = true;
+        btn.textContent = '⏳ Menyusun Jadwal AI...';
+        if ($('pm-msg')) $('pm-msg').textContent = '⏳ AI sedang menyusun jadwal ringkas & status kesibukan user...';
+        try {
+          const res = await apiJson('/api/threads/ai-schedule', 'POST', { userLabel: 'Mohammad Afwanul Hakim' });
+          if (res.ok && res.schedule) {
+            if (Array.isArray(res.users)) renderUserWorkloadStrip(res.users);
+            renderPersonalSchedule(res.schedule);
+            if ($('pm-msg')) $('pm-msg').textContent = `✓ Jadwal AI ringkas diperbarui (${res.schedule.tasks.length} tugas relevan)`;
+          } else if ($('pm-msg')) {
+            $('pm-msg').textContent = `✗ Gagal: ${res.message || 'error'}`;
+          }
+        } catch (err) {
+          if ($('pm-msg')) $('pm-msg').textContent = `✗ Error: ${err.message}`;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '✨ Rekomendasi & Jadwal AI';
+        }
+      };
+    }
+
+    if ($('btn-pm-planner-toggle')) {
+      $('btn-pm-planner-toggle').onclick = () => {
+        const tl = $('pm-planner-timeline');
+        if (!tl) return;
+        const hidden = tl.style.display === 'none';
+        tl.style.display = hidden ? 'grid' : 'none';
+        $('btn-pm-planner-toggle').textContent = hidden ? '▾ Lipat' : '▸ Buka';
+      };
+    }
+
+    if ($('pm-planner-timeline')) {
+      $('pm-planner-timeline').addEventListener('change', async (e) => {
+        const chk = e.target.closest('.pm-sched-chk');
+        if (!chk) return;
+        const res = await apiJson(`/api/threads/ai-schedule/${encodeURIComponent(chk.getAttribute('data-sched-id'))}`, 'PATCH', { done: chk.checked, date: selectedDate });
+        if (res.ok) {
+          if (Array.isArray(res.users)) renderUserWorkloadStrip(res.users);
+          if (res.schedule) renderPersonalSchedule(res.schedule);
+        }
+      });
+    }
+
     loadThreads();
+    loadPersonalSchedule();
   }
 
-  return { init, loadThreads };
+  return { init, loadThreads, loadPersonalSchedule };
 })();

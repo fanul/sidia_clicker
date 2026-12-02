@@ -394,8 +394,16 @@ async function callChatWithTools({ messages, tools = [], settings = {}, maxToken
  * Generate a contextual feedback reply using crawled telemetry + extracted PDF + vector context
  */
 async function generateContextualFeedback({ telemetry = {}, pdfText = '', similarChunks = [], settings = {}, fallbackMessage = 'dipedomani dan dilaksanakan' }) {
-    const systemPrompt = settings.llm_system_prompt ||
-        'Anda adalah asisten administrasi BPJS Ketenagakerjaan. Buatlah balasan feedback disposisi naskah dinas yang singkat, sopan, formal, dan kontekstual dalam bahasa Indonesia (maksimal 2 kalimat).';
+    const humanizeSkill = `
+Gaya Bahasa WAJIB (Humanized & Natural):
+- Tulis seperti pesan staf/pejabat sungguhan di chat kantor yang sopan, ringkas, lugas, dan tidak kaku seperti robot.
+- HINDARI pembuka klise berulang seperti "Terima kasih atas arahan dan disposisinya. Kami akan menindaklanjuti..." atau "sesuai ketentuan yang berlaku".
+- Langsung sebutkan langkah nyata & unit/PIC yang akan dikoordinasikan dalam 1-2 kalimat pendek (contoh: "Siap Pak/Bu, segera kami koordinasikan dengan OKL terkait koreksi SLA Cabang Palu dan kami update hasilnya." atau "Baik, kami cek status alih target GEER bersama KSI untuk Alfamart dan segera laporkan progresnya.").
+- Tanpa tanda kutip, tanpa bullet, maksimal 2 kalimat.`;
+
+    const basePrompt = settings.llm_system_prompt ||
+        'Anda adalah staf/pejabat BPJS Ketenagakerjaan yang membalas disposisi naskah dinas di aplikasi SIDIA secara sopan, natural, dan to the point dalam bahasa Indonesia.';
+    const systemPrompt = `${basePrompt}\n${humanizeSkill}`;
 
     const disp = telemetry.disposisi || {};
     const otherFb = (telemetry.feedback_staff_lain || []).slice(0, 5)

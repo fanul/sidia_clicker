@@ -14,6 +14,7 @@ const {
 } = require('../../../db');
 const { autoCorrelateAllDocuments } = require('../../services/threadCorrelatorService');
 const { askKnowledgeBase, analyzeThreadResolution } = require('../../services/ragChatService');
+const { getSavedPersonalSchedule, generatePersonalSchedule, toggleScheduleItemDone, getUsersWorkloadSummary } = require('../../services/workPlannerService');
 const { sendJson, readBody } = require('../helpers');
 
 async function handleThreadsRoutes(req, res, url) {
@@ -43,6 +44,31 @@ async function handleThreadsRoutes(req, res, url) {
         } catch (e) {
             return sendJson(res, 500, { ok: false, message: e.message });
         }
+    }
+
+    // ---- Personal & Multi-User AI Work Planner + Daily 8h Workload Status ----
+    if (req.method === 'GET' && url === '/api/threads/users-workload') {
+        const qDate = new URL(req.url, 'http://localhost').searchParams.get('date') || null;
+        return sendJson(res, 200, { ok: true, date: qDate || 'ALL', users: getUsersWorkloadSummary(qDate) });
+    }
+    if (req.method === 'GET' && url === '/api/threads/ai-schedule') {
+        const qDate = new URL(req.url, 'http://localhost').searchParams.get('date') || null;
+        return sendJson(res, 200, { ok: true, date: qDate || 'ALL', schedule: getSavedPersonalSchedule(), users: getUsersWorkloadSummary(qDate) });
+    }
+    if (req.method === 'POST' && url === '/api/threads/ai-schedule') {
+        const body = await readBody(req);
+        try {
+            const schedule = await generatePersonalSchedule(body.userLabel || 'Mohammad Afwanul Hakim');
+            return sendJson(res, 200, { ok: true, schedule, users: getUsersWorkloadSummary(body.date || null) });
+        } catch (e) {
+            return sendJson(res, 500, { ok: false, message: e.message });
+        }
+    }
+    const schedItemMatch = url.match(/^\/api\/threads\/ai-schedule\/([^\/?]+)/);
+    if (schedItemMatch && req.method === 'PATCH') {
+        const body = await readBody(req);
+        const updated = toggleScheduleItemDone(decodeURIComponent(schedItemMatch[1]), !!body.done);
+        return sendJson(res, updated ? 200 : 404, updated ? { ok: true, schedule: updated, users: getUsersWorkloadSummary(body.date || null) } : { ok: false, message: 'Item tidak ditemukan' });
     }
 
     const thrMatch = url.match(/^\/api\/threads\/([^\/]+)(?:\/(link|unlink|analyze))?$/);

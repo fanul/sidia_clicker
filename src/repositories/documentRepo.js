@@ -9,10 +9,11 @@ const PDF_ROOT = path.resolve(DATA_DIR, 'pdfs');
 
 function extractDocId(url, fallbackText = '') {
     if (!url) return fallbackText ? 'doc_' + Buffer.from(fallbackText).toString('hex').slice(0, 16) : null;
-    const objMatch = url.match(/[?&]obj=([a-f0-9]+)/i);
-    if (objMatch) return 'obj_' + objMatch[1].slice(0, 32);
-    const inboxMatch = url.match(/\/inbox\/([A-Za-z0-9_-]+)/);
+    // Prefer unique /inbox/<id> path segment first (SIDIA's ?obj= first 32 hex chars can share a common prefix/IV across different documents!)
+    const inboxMatch = url.match(/\/inbox\/([A-Za-z0-9_-]{6,})/);
     if (inboxMatch) return 'inbox_' + inboxMatch[1];
+    const objMatch = url.match(/[?&]obj=([a-f0-9]+)/i);
+    if (objMatch) return 'obj_' + objMatch[1];
     return fallbackText ? 'doc_' + Buffer.from(fallbackText).toString('hex').slice(0, 16) : null;
 }
 
@@ -240,6 +241,7 @@ function getDocumentDetail(docId) {
             feedback_staff_lain: safeJsonParse(d.feedback_others_json, []),
             disposisi_staff_lain: safeJsonParse(d.disposisi_others_json, []),
             telemetry: safeJsonParse(d.telemetry_json, {}),
+            graph: safeJsonParse(d.graph_json, null),
             chunks
         };
     } catch {

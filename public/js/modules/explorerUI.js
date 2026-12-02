@@ -73,11 +73,15 @@ window.SidiaExplorerUI = (function () {
           <td>Detail: <b>${d.detail_disposisi_count}</b> • FB: <b>${d.feedback_others_count}</b> • Lain: <b>${d.disposisi_others_count}</b></td>
           <td>
             <button type="button" class="exp-3d-btn" data-doc-id="${escHtml(d.id)}" title="Klik untuk langsung buka 3D Vector Connection View">
-              ${d.has_pdf ? `<span class="acc-pill ok">PDF ${d.pdf_pages}p</span>` : '<span class="acc-pill">No PDF</span>'}
+              ${d.has_pdf ? `<span class="acc-pill ok">PDF ${d.pdf_pages}p</span>` : '<span class="acc-pill" style="background:rgba(245,158,11,0.18);color:#d97706;">⚠ PDF Belum Terunduh</span>'}
               <span class="acc-pill" style="background:var(--v2-accent-soft);color:var(--v2-accent-text);">🌌 ${d.chunk_count}c / ${d.vector_count}v</span>
             </button>
           </td>
-          <td><div class="t-sub">${d.llm_reply ? escHtml(d.llm_reply.slice(0, 65)) : '-'}</div></td>
+          <td>
+            ${d.llm_reply
+              ? `<button type="button" class="exp-llm-btn" data-doc-id="${escHtml(d.id)}" title="Klik untuk melihat Balasan LLM lengkap &amp; Diagram Alur Sebab-Akibat 2D">${escHtml(d.llm_reply.slice(0, 68))}${d.llm_reply.length > 68 ? '…' : ''} <span class="exp-llm-tag">📊 Alur</span></button>`
+              : `<button type="button" class="exp-llm-btn muted" data-doc-id="${escHtml(d.id)}" title="Lihat Diagram Alur Sebab-Akibat 2D">📊 Lihat Alur</button>`}
+          </td>
           <td>
             <div class="acc-btns">
               <button type="button" class="btn-sm btn-sm-ghost btn-inspect-doc" data-doc-id="${escHtml(d.id)}">🔍 Detail</button>
@@ -172,12 +176,27 @@ window.SidiaExplorerUI = (function () {
       focusBtn.onclick = () => { closeNodePopup(); openDocumentDetail(node.doc_id); };
     }
 
+    let relBlock = '';
+    if (vectorGraph3D && Array.isArray(vectorGraph3D.edges)) {
+      const nodeById = new Map((vectorGraph3D.nodes || []).map(n => [n.id, n]));
+      const rels = vectorGraph3D.edges
+        .filter(e => e.from === node.id || e.to === node.id)
+        .map(e => {
+          const other = nodeById.get(e.from === node.id ? e.to : e.from);
+          const dir = e.from === node.id ? '→' : '←';
+          return `[${e.edgeLabel || e.kind}] ${dir} ${other ? other.label : '-'}`;
+        });
+      if (rels.length > 0) {
+        relBlock = `<div class="v3d-kv-row"><span class="v3d-kv-k">🔗 Hubungan Sebab-Akibat (${rels.length})</span><div class="v3d-kv-v">${rels.map(r => `<div>${escHtml(r)}</div>`).join('')}</div></div>`;
+      }
+    }
+
     const rows = Object.entries(d).map(([k, v]) => {
       const val = Array.isArray(v) ? (v.length ? v.join(', ') : '-') : String(v ?? '-');
       const label = k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
       return `<div class="v3d-kv-row"><span class="v3d-kv-k">${escHtml(label)}</span><div class="v3d-kv-v">${escHtml(val)}</div></div>`;
     }).join('');
-    $('v3d-node-body').innerHTML = rows || `<div class="v2-empty">${escHtml(node.subtitle || '-')}</div>`;
+    $('v3d-node-body').innerHTML = (relBlock + rows) || `<div class="v2-empty">${escHtml(node.subtitle || '-')}</div>`;
     $('v3d-node-modal').style.display = 'flex';
   }
 
@@ -236,6 +255,32 @@ window.SidiaExplorerUI = (function () {
       }
       vectorGraph3D.setData(g);
     }
+  }
+
+  async function openCausalFlowModal(docId) {
+    const res = await apiJson(`/api/documents/${encodeURIComponent(docId)}`);
+    if (!res.ok || !res.document) return;
+    const doc = res.document;
+    if ($('cf2d-title')) $('cf2d-title').textContent = `📊 Alur Sebab-Akibat & Penugasan: ${doc.nomor_naskah || doc.id}`;
+    if ($('cf2d-llm-reply')) $('cf2d-llm-reply').textContent = doc.llm_reply || '(Belum ada balasan LLM untuk dokumen ini)';
+    if ($('cf2d-summary')) $('cf2d-summary').textContent = (doc.graph && doc.graph.ringkasan_inti) || doc.perihal || '-';
+    const pdfBtn = $('btn-cf2d-open-pdf');
+    if (pdfBtn) {
+      pdfBtn.style.display = doc.pdf_path ? 'inline-flex' : 'none';
+      pdfBtn.onclick = () => openPdfPreview(docId, doc.nomor_naskah || doc.id);
+    }
+    const btn3d = $('btn-cf2d-open-3d');
+    if (btn3d) {
+      btn3d.onclick = () => { closeCausalFlowModal(); openDocumentDetail(docId); };
+    }
+    if (window.CausalFlowChart2D) {
+      window.CausalFlowChart2D.render($('cf2d-svg-wrap'), $('cf2d-node-detail'), doc);
+    }
+    if ($('causal-flow-modal')) $('causal-flow-modal').style.display = 'flex';
+  }
+
+  function closeCausalFlowModal() {
+    if ($('causal-flow-modal')) $('causal-flow-modal').style.display = 'none';
   }
 
   function closeDetailModal() {
@@ -342,6 +387,11 @@ window.SidiaExplorerUI = (function () {
           confirmAndDelete([delBtn.getAttribute('data-doc-id')]);
           return;
         }
+        const btnLlm = e.target.closest('.exp-llm-btn');
+        if (btnLlm) {
+          await openCausalFlowModal(btnLlm.getAttribute('data-doc-id'));
+          return;
+        }
         const btn3d = e.target.closest('.exp-3d-btn');
         if (btn3d) {
           await openDocumentDetail(btn3d.getAttribute('data-doc-id'));
@@ -360,6 +410,27 @@ window.SidiaExplorerUI = (function () {
       });
     }
     if ($('btn-reset-3d-cam')) $('btn-reset-3d-cam').onclick = () => { if (vectorGraph3D) vectorGraph3D.resetCamera(); };
+    if ($('btn-toggle-detail-json')) {
+      $('btn-toggle-detail-json').onclick = () => {
+        const split = document.querySelector('#doc-detail-modal .v2-detail-split');
+        if (!split) return;
+        const shown = split.classList.toggle('show-json');
+        $('btn-toggle-detail-json').textContent = shown ? '{ } Sembunyikan JSON' : '{ } Tampilkan JSON';
+      };
+    }
+    if ($('btn-toggle-3d-labels')) {
+      $('btn-toggle-3d-labels').onclick = () => {
+        if (!vectorGraph3D) return;
+        const on = vectorGraph3D.toggleEdgeLabels();
+        $('btn-toggle-3d-labels').textContent = `🏷 Label Garis: ${on ? 'ON' : 'OFF'}`;
+      };
+    }
+    if ($('btn-close-cf2d')) $('btn-close-cf2d').onclick = closeCausalFlowModal;
+    if ($('causal-flow-modal')) {
+      $('causal-flow-modal').addEventListener('click', (e) => {
+        if (e.target === $('causal-flow-modal')) closeCausalFlowModal();
+      });
+    }
     if ($('btn-close-pdf-preview')) $('btn-close-pdf-preview').onclick = closePdfPreview;
     if ($('pdf-preview-modal')) {
       $('pdf-preview-modal').addEventListener('click', (e) => {
