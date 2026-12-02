@@ -56,11 +56,15 @@ window.SidiaThreadsUI = (function () {
             const subline = disp.dari
               ? `Dari: ${disp.dari}${disp.kepada ? ` → ${disp.kepada}` : ''}`
               : (d.pengirim ? `Pengirim: ${d.pengirim}` : (d.has_pdf ? 'Full PDF tersimpan' : 'Telemetri disposisi'));
+            const docRefId = d.doc_id || d.id || '';
+            const titleHtml = (d.has_pdf && docRefId)
+              ? `<button type="button" class="pm-pdf-link" data-pdf-doc-id="${escHtml(docRefId)}" data-pdf-title="${escHtml(d.nomor_naskah || headline.slice(0, 60))}" title="Klik untuk preview Clean PDF">📄 ${escHtml(headline.slice(0, 95))}</button>`
+              : `<strong>${escHtml(headline.slice(0, 95))}</strong>`;
             return `
             <div class="pm-tl-item">
               <span class="pm-rel ${escHtml(d.relation_type)}">${escHtml(d.relation_type)}</span>
               <div>
-                <strong>${escHtml(headline.slice(0, 95))}</strong> <span class="t-sub">(${escHtml(d.tanggal || '-')})</span><br>
+                ${titleHtml} <span class="t-sub">(${escHtml(d.tanggal || '-')})</span><br>
                 <span class="t-sub">${escHtml(subline.slice(0, 85))}</span>
               </div>
             </div>`;
@@ -237,7 +241,9 @@ window.SidiaThreadsUI = (function () {
               <div class="pm-task-action">${escHtml(t.rekomendasi_aksi)}</div>
               <div class="pm-task-chips">
                 <span class="pm-pic-chip">🤝 ${escHtml(t.koordinasi_dengan)}</span>
-                <span class="pm-doc-chip">📄 ${escHtml(t.nomor_naskah)}</span>
+                ${(t.doc_id && t.has_pdf)
+                  ? `<button type="button" class="pm-doc-chip pm-pdf-link" data-pdf-doc-id="${escHtml(t.doc_id)}" data-pdf-title="${escHtml(t.nomor_naskah)}" title="Klik untuk preview Clean PDF">📄 ${escHtml(t.nomor_naskah)}</button>`
+                  : `<span class="pm-doc-chip">📄 ${escHtml(t.nomor_naskah)}</span>`}
                 <span class="pm-est-chip">⏱ ${escHtml(t.estimasi)}</span>
                 ${selectedUser === 'ALL' && t.owner_user ? `<span class="pm-owner-chip">👤 ${escHtml(t.owner_user)}</span>` : ''}
               </div>
@@ -320,6 +326,11 @@ window.SidiaThreadsUI = (function () {
       });
 
       grid.addEventListener('click', async (e) => {
+        const pdfBtn = e.target.closest('.pm-pdf-link');
+        if (pdfBtn && window.SidiaExplorerUI && window.SidiaExplorerUI.openPdfPreview) {
+          window.SidiaExplorerUI.openPdfPreview(pdfBtn.getAttribute('data-pdf-doc-id'), pdfBtn.getAttribute('data-pdf-title'));
+          return;
+        }
         const btn = e.target.closest('button[data-pm-act]');
         if (!btn) return;
         const act = btn.getAttribute('data-pm-act');
@@ -415,6 +426,12 @@ window.SidiaThreadsUI = (function () {
     }
 
     if ($('pm-planner-timeline')) {
+      $('pm-planner-timeline').addEventListener('click', (e) => {
+        const pdfBtn = e.target.closest('.pm-pdf-link');
+        if (pdfBtn && window.SidiaExplorerUI && window.SidiaExplorerUI.openPdfPreview) {
+          window.SidiaExplorerUI.openPdfPreview(pdfBtn.getAttribute('data-pdf-doc-id'), pdfBtn.getAttribute('data-pdf-title'));
+        }
+      });
       $('pm-planner-timeline').addEventListener('change', async (e) => {
         const chk = e.target.closest('.pm-sched-chk');
         if (!chk) return;

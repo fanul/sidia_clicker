@@ -459,5 +459,5 @@ window.SidiaExplorerUI = (function () {
     refreshFeed();
   }
 
-  return { init, refreshFeed };
+  return { init, refreshFeed, openPdfPreview };
 })();

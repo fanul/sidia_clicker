@@ -40,12 +40,36 @@ function parseHours(estStr) {
     return 0.5;
 }
 
+function enrichTasksWithDocLinks(sched) {
+    if (!sched || !Array.isArray(sched.tasks)) return sched;
+    const db = getDb();
+    if (!db) return sched;
+    try {
+        const docs = db.prepare('SELECT id, nomor_naskah, perihal, pdf_path FROM documents').all();
+        for (const t of sched.tasks) {
+            const hay = `${t.nomor_naskah || ''} ${t.judul || ''}`.toLowerCase();
+            const match = docs.find(d => {
+                const no = String(d.nomor_naskah || '').trim().toLowerCase();
+                if (no && no.length >= 4 && hay.includes(no)) return true;
+                const per = String(d.perihal || '').trim().toLowerCase();
+                if (per && per.length >= 10 && hay.includes(per.slice(0, 18))) return true;
+                return false;
+            });
+            if (match) {
+                t.doc_id = match.id;
+                t.has_pdf = !!match.pdf_path;
+            }
+        }
+    } catch {}
+    return sched;
+}
+
 function getSavedPersonalSchedule() {
     const db = getDb();
     if (!db) return null;
     try {
         const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(SCHEDULE_KEY);
-        return row ? safeJsonParse(row.value, null) : null;
+        return row ? enrichTasksWithDocLinks(safeJsonParse(row.value, null)) : null;
     } catch {
         return null;
     }
